@@ -1,0 +1,27 @@
+[package]
+name = "sudo-core"
+version = "0"
+published-at = "0x0"
+
+[dependencies.Sui]
+git = "https://github.com/MystenLabs/sui.git"
+subdir = "crates/sui-framework/packages/sui-framework"
+rev = "framework/testnet"
+override = true
+
+[dependencies.Pyth]
+local = "../vendor/pyth"
+
+[dependencies.PythV1]
+local = "../vendor/pyth-v1"
+
+[dependencies.sudo_nft]
+local = "../vendor/sudo_nft"
+
+[addresses]
+std = "0x1"
+sui = "0x2"
+pyth = "0x975e063f398f720af4f33ec06a927f14ea76ca24f7f8dd544aa62ab9d5d15f44"
+pyth_v1 = "0xabf837e98c26087cba0883c0a7a28326b1fa3c5e1e2c5abdb486f9e8f594c837"
+sudo_nft = "0x809713790c5fa6453d855300b83893448dc112719ddfd17fe59c96caa2649f8e"
+sudo_core = "0x0"

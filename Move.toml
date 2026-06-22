@@ -1,0 +1,37 @@
+[package]
+name = "sudo-core"
+version = "40"
+published-at = "0x749cb771c5ff5c6c8fbfb0ae2eb5e9dbc5688b11f3e47c86d64c0932ac5307bf"
+
+[dependencies.Sui]
+git = "https://github.com/MystenLabs/sui.git"
+subdir = "crates/sui-framework/packages/sui-framework"
+rev = "mainnet-v1.63.4"
+
+[dependencies.Pyth]
+local = "../vendor/pyth"
+
+[dependencies.PythV1]
+local = "../vendor/pyth-v1"
+
+[dependencies.sudo_nft]
+local = "../vendor/sudo_nft"
+
+[dependencies.zo_oracle]
+local = "../vendor/zo_oracle"
+addr_subst = { zo_oracle = "0x0460fe6da5e82b6633a57cbb17bb09e61252d2db836f133f9188b2835f9d2824" }
+
+[dependencies.pyth_lazer]
+local = "../vendor/pyth_lazer"
+
+[dependencies.stork]
+local = "../vendor/stork"
+
+[addresses]
+std = "0x1"
+sui = "0x2"
+pyth = "0x00b53b0f4174108627fbee72e2498b58d6a2714cded53fac537034c220d26302"
+pyth_v1 = "0x8d97f1cd6ac663735be08d1d2b6d02a159e711586461306ce60a2b7a6a565a9e"
+pyth_lazer = "0x7b502c8a7bcb3915892347f11086745570e759fe9708d03c03accf4c90bbf580"
+sudo_nft = "0xe7e651e4974fe367aa2837712d68081efb299c470242a15e2b9c26ea326159ec"
+sudo_core = "0x0"

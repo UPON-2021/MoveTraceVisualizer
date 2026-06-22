@@ -1,0 +1,53 @@
+#!/bin/bash
+
+read -p "Import the env name (default: testnet): " env_name
+read -p "Import gas budget (default: 1000000000): " gas_budget
+read -p "Import the fun mask: " fun_mask
+
+
+if [ -z "$gas_budget" ]; then
+       gas_budget=1000000000
+fi
+if [ -z "$env_name" ]; then
+       env_name="testnet"
+fi
+if [ -z "$fun_mask" ]; then
+       exit
+fi
+
+deployments="../../deployments-$env_name.json"
+platform=$(uname)
+user_name=$(id -un)
+
+if [ "$platform" == "Darwin" ]; then
+       config="/Users/$user_name/.sui/sui_config/$env_name-client.yaml"
+else
+       config="/root/.sui/sui_config/$env_name-client.yaml"
+fi
+
+package=`cat $deployments | jq -r ".sudo_core.upgraded_package"`
+admin_cap=`cat $deployments | jq -r ".sudo_core.admin_cap"`
+market=`cat $deployments | jq -r ".sudo_core.market"`
+
+
+# add collateral to symbol
+add_log=`sui client --client.config $config \
+        call --gas-budget $gas_budget \
+                --package $package \
+                --module market \
+                --function update_market_fun_mask \
+                --type-args $package::slp::SLP \
+                --args ${admin_cap} $market $fun_mask`
+# Generate a date timestamp
+date_suffix=$(date +"%Y%m%d_%H%M%S")
+
+echo $add_log
+# Save add collaterals logs in log file
+echo "$add_log" > ./logs/update_fun_mask_$date_suffix.log
+
+ok=`echo "$add_log" | grep "Status: Success"`
+if [ -n "$ok" ]; then
+        echo "Update $deployments finished!"
+else
+        echo "Update $deployments failed!"
+fi

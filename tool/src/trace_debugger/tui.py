@@ -3,10 +3,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from textual import events
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.reactive import reactive
-from textual.widgets import DataTable, Footer, Header, Input, Static, Tree
+from textual.widgets import Button, DataTable, Footer, Header, Input, Static, Tree
 
 from trace_debugger.model import (
     TraceIndex,
@@ -29,16 +30,40 @@ class TraceTUI(App[None]):
     }
 
     #left-pane {
+        width: 1fr;
+        min-width: 28;
+    }
+
+    #tree-page,
+    #split-page {
+        height: 1fr;
+    }
+
+    #tree-page {
+        border: solid $panel;
+    }
+
+    #split-left-pane {
         width: 34;
         min-width: 28;
         border: solid $panel;
     }
 
-    #right-pane {
+    #right-pane,
+    #split-right-pane {
         width: 1fr;
     }
 
+    #split-right-pane {
+        border: solid $panel;
+        padding: 0 0 0 1;
+    }
+
     #frame-tree {
+        height: 1fr;
+    }
+
+    #split-frame-tree {
         height: 1fr;
     }
 
@@ -57,7 +82,6 @@ class TraceTUI(App[None]):
     }
 
     #search {
-        dock: top;
         margin: 0 0 1 0;
     }
 
@@ -65,6 +89,11 @@ class TraceTUI(App[None]):
         height: 7;
         border: solid $panel;
         margin: 1 0 0 0;
+    }
+
+    #close-events {
+        width: 18;
+        margin: 0 0 1 0;
     }
     """
 
@@ -76,6 +105,7 @@ class TraceTUI(App[None]):
 
     selected_frame_id: reactive[int | None] = reactive(None)
     selected_event_index: reactive[int | None] = reactive(None)
+    event_panel_visible: reactive[bool] = reactive(False)
 
     def __init__(self, trace_path: Path) -> None:
         super().__init__()
@@ -85,35 +115,48 @@ class TraceTUI(App[None]):
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
-        yield Input(placeholder="Filter current frame events by kind/opcode/effect/text", id="search")
         with Horizontal(id="body"):
             with Vertical(id="left-pane"):
-                yield Tree("frames", id="frame-tree")
-                yield Static(id="summary")
-            with Vertical(id="right-pane"):
-                yield DataTable(id="event-table", zebra_stripes=True, cursor_type="row")
-                with VerticalScroll(id="detail-pane"):
-                    yield Static(id="detail-content")
+                with Vertical(id="tree-page"):
+                    yield Tree("frames", id="frame-tree")
+                    yield Static(id="summary")
+                with Horizontal(id="split-page"):
+                    with Vertical(id="split-left-pane"):
+                        yield Tree("frames", id="split-frame-tree")
+                        yield Static(id="summary-split")
+                    with Vertical(id="split-right-pane"):
+                        yield Button("Hide Events", id="close-events", compact=True)
+                        yield Input(
+                            placeholder="Filter current frame events by kind/opcode/effect/text",
+                            id="search",
+                        )
+                        yield DataTable(id="event-table", zebra_stripes=True, cursor_type="row")
+                        with VerticalScroll(id="detail-pane"):
+                            yield Static(id="detail-content")
         yield Footer()
 
     def on_mount(self) -> None:
         self.trace_index = build_trace_index(self.trace_path)
         self.title = f"trace-debugger: {self.trace_path.name}"
-        self.sub_title = "Mouse-supported stack frame and event browser"
+        self.sub_title = "Double-click a frame to open its event browser"
 
         table = self.query_one("#event-table", DataTable)
         table.add_columns("idx", "kind", "summary")
 
         self._populate_tree()
         self._update_summary()
+        self._sync_view_mode()
 
         if self.trace_index.root_frame_ids:
-            self.select_frame(self.trace_index.root_frame_ids[0])
+            self.select_frame(self.trace_index.root_frame_ids[0], populate_events=False)
 
     def action_focus_search(self) -> None:
-        self.query_one("#search", Input).focus()
+        if self.event_panel_visible:
+            self.query_one("#search", Input).focus()
 
     def action_clear_search(self) -> None:
+        if not self.event_panel_visible:
+            return
         search = self.query_one("#search", Input)
         search.value = ""
         if self.selected_frame_id is not None:
@@ -121,11 +164,34 @@ class TraceTUI(App[None]):
 
     def on_tree_node_selected(self, event: Tree.NodeSelected[int]) -> None:
         if event.node.data is not None:
-            self.select_frame(event.node.data)
+            self.select_frame(event.node.data, populate_events=self.event_panel_visible)
 
     def on_tree_node_highlighted(self, event: Tree.NodeHighlighted[int]) -> None:
         if event.node.data is not None:
             self._show_frame_detail(event.node.data)
+
+    def on_click(self, event: events.Click) -> None:
+        if event.widget is None or event.chain != 2:
+            return
+        if event.widget.id not in {"frame-tree", "split-frame-tree"}:
+            return
+        tree = self.query_one(f"#{event.widget.id}", Tree)
+        node = self._select_tree_node_from_click(tree, event)
+        if node is None or node.data is None:
+            return
+        self.open_event_panel(node.data)
+
+    def _select_tree_node_from_click(self, tree: Tree, event: events.Click):
+        target_line = event.y
+        node = tree.get_node_at_line(target_line)
+        if node is None:
+            return None
+        tree.select_node(node)
+        try:
+            tree.move_cursor_to_line(target_line)
+        except Exception:
+            pass
+        return node
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         self._select_event_row(event.cursor_row)
@@ -139,20 +205,37 @@ class TraceTUI(App[None]):
         if self.selected_frame_id is not None:
             self._populate_event_table(self.selected_frame_id, event.value)
 
-    def select_frame(self, frame_id: int) -> None:
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "close-events":
+            self.close_event_panel()
+
+    def select_frame(self, frame_id: int, *, populate_events: bool) -> None:
         self.selected_frame_id = frame_id
-        search_value = self.query_one("#search", Input).value
-        self._populate_event_table(frame_id, search_value)
         self._show_frame_detail(frame_id)
+        if populate_events:
+            search_value = self.query_one("#search", Input).value
+            self._populate_event_table(frame_id, search_value)
+
+    def open_event_panel(self, frame_id: int) -> None:
+        self.event_panel_visible = True
+        self._sync_view_mode()
+        self.select_frame(frame_id, populate_events=True)
+        self.query_one("#event-table", DataTable).focus()
+
+    def close_event_panel(self) -> None:
+        self.event_panel_visible = False
+        self._sync_view_mode()
+        self.query_one("#frame-tree", Tree).focus()
 
     def _populate_tree(self) -> None:
         assert self.trace_index is not None
-        tree = self.query_one("#frame-tree", Tree)
-        tree.show_root = False
-        tree.root.expand()
-        tree.root.remove_children()
-        for frame_id in self.trace_index.root_frame_ids:
-            self._add_frame_node(tree.root, frame_id)
+        for tree_id in ("#frame-tree", "#split-frame-tree"):
+            tree = self.query_one(tree_id, Tree)
+            tree.show_root = False
+            tree.root.expand()
+            tree.root.remove_children()
+            for frame_id in self.trace_index.root_frame_ids:
+                self._add_frame_node(tree.root, frame_id)
 
     def _add_frame_node(self, parent_node, frame_id: int) -> None:
         assert self.trace_index is not None
@@ -245,16 +328,22 @@ class TraceTUI(App[None]):
 
     def _update_summary(self) -> None:
         assert self.trace_index is not None
-        summary = self.query_one("#summary", Static)
         lines = [
             f"path: {self.trace_index.path.name}",
             f"version: {self.trace_index.version}",
             f"frames: {len(self.trace_index.frames)}",
             f"events: {len(self.trace_index.events)}",
-            "mouse: click frames and rows",
+            "mouse: double-click frame to open events",
             "keys: q quit | f search | esc clear",
         ]
-        summary.update("\n".join(lines))
+        for summary_id in ("#summary", "#summary-split"):
+            self.query_one(summary_id, Static).update("\n".join(lines))
+
+    def _sync_view_mode(self) -> None:
+        tree_page = self.query_one("#tree-page", Vertical)
+        split_page = self.query_one("#split-page", Horizontal)
+        tree_page.display = not self.event_panel_visible
+        split_page.display = self.event_panel_visible
 
 
 def run_tui(trace: str, traces_dir: Path) -> int:

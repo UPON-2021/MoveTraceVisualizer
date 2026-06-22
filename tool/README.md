@@ -73,6 +73,29 @@ uv run --project tool trace-debugger find traces/foo.json.zst --kind Effect --ef
 uv run --project tool trace-debugger find traces/foo.json.zst --kind OpenFrame --module decimal --function from_u64
 ```
 
+### `tui`
+
+Open a mouse-supported terminal UI for browsing stack frames and frame-local events.
+
+```bash
+uv run --project tool trace-debugger tui traces/sudo_core__position_tests_audit__test_user_trade_open_to_close_flow_audit.json.zst
+```
+
+Current TUI workflow:
+
+- left pane: clickable frame tree for call-stack navigation
+- top right: event table for the selected frame
+- bottom right: frame metadata plus full JSON for the selected event
+- search box: filter the current frame's events by kind, opcode, effect name, or free text
+
+Mouse and keyboard:
+
+- click a frame in the tree to switch stack frame
+- click an event row to inspect it
+- `f` focuses search
+- `Esc` clears search
+- `q` quits
+
 ## Notes
 
 - `.zst` support currently shells out to system `zstd -dc`.
@@ -85,6 +108,7 @@ Run the tool:
 
 ```bash
 uv run --project tool trace-debugger --help
+uv run --project tool trace-debugger tui traces/<trace-file>.json.zst
 ```
 
 Run tests:

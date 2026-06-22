@@ -1,0 +1,260 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from textual.app import App, ComposeResult
+from textual.containers import Horizontal, Vertical
+from textual.reactive import reactive
+from textual.widgets import DataTable, Footer, Header, Input, Static, Tree
+
+from trace_debugger.model import (
+    TraceIndex,
+    build_trace_index,
+    event_search_text,
+    frame_label,
+    summarize_event,
+)
+from trace_debugger.paths import resolve_trace_path
+
+
+class TraceTUI(App[None]):
+    CSS = """
+    Screen {
+        layout: vertical;
+    }
+
+    #body {
+        height: 1fr;
+    }
+
+    #left-pane {
+        width: 34;
+        min-width: 28;
+        border: solid $panel;
+    }
+
+    #right-pane {
+        width: 1fr;
+    }
+
+    #frame-tree {
+        height: 1fr;
+    }
+
+    #event-table {
+        height: 1fr;
+        border: solid $panel;
+    }
+
+    #detail-pane {
+        height: 16;
+        border: solid $panel;
+        overflow: auto;
+    }
+
+    #search {
+        dock: top;
+        margin: 0 0 1 0;
+    }
+
+    #summary {
+        height: 7;
+        border: solid $panel;
+        margin: 1 0 0 0;
+    }
+    """
+
+    BINDINGS = [
+        ("q", "quit", "Quit"),
+        ("f", "focus_search", "Focus Search"),
+        ("escape", "clear_search", "Clear Search"),
+    ]
+
+    selected_frame_id: reactive[int | None] = reactive(None)
+    selected_event_index: reactive[int | None] = reactive(None)
+
+    def __init__(self, trace_path: Path) -> None:
+        super().__init__()
+        self.trace_path = trace_path
+        self.trace_index: TraceIndex | None = None
+        self.current_event_rows: list[int] = []
+
+    def compose(self) -> ComposeResult:
+        yield Header(show_clock=True)
+        yield Input(placeholder="Filter current frame events by kind/opcode/effect/text", id="search")
+        with Horizontal(id="body"):
+            with Vertical(id="left-pane"):
+                yield Tree("frames", id="frame-tree")
+                yield Static(id="summary")
+            with Vertical(id="right-pane"):
+                yield DataTable(id="event-table", zebra_stripes=True, cursor_type="row")
+                yield Static(id="detail-pane")
+        yield Footer()
+
+    def on_mount(self) -> None:
+        self.trace_index = build_trace_index(self.trace_path)
+        self.title = f"trace-debugger: {self.trace_path.name}"
+        self.sub_title = "Mouse-supported stack frame and event browser"
+
+        table = self.query_one("#event-table", DataTable)
+        table.add_columns("idx", "kind", "summary")
+
+        self._populate_tree()
+        self._update_summary()
+
+        if self.trace_index.root_frame_ids:
+            self.select_frame(self.trace_index.root_frame_ids[0])
+
+    def action_focus_search(self) -> None:
+        self.query_one("#search", Input).focus()
+
+    def action_clear_search(self) -> None:
+        search = self.query_one("#search", Input)
+        search.value = ""
+        if self.selected_frame_id is not None:
+            self._populate_event_table(self.selected_frame_id, "")
+
+    def on_tree_node_selected(self, event: Tree.NodeSelected[int]) -> None:
+        if event.node.data is not None:
+            self.select_frame(event.node.data)
+
+    def on_tree_node_highlighted(self, event: Tree.NodeHighlighted[int]) -> None:
+        if event.node.data is not None:
+            self._show_frame_detail(event.node.data)
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        self._select_event_row(event.cursor_row)
+
+    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        self._select_event_row(event.cursor_row, move_cursor=False)
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        if event.input.id != "search":
+            return
+        if self.selected_frame_id is not None:
+            self._populate_event_table(self.selected_frame_id, event.value)
+
+    def select_frame(self, frame_id: int) -> None:
+        self.selected_frame_id = frame_id
+        search_value = self.query_one("#search", Input).value
+        self._populate_event_table(frame_id, search_value)
+        self._show_frame_detail(frame_id)
+
+    def _populate_tree(self) -> None:
+        assert self.trace_index is not None
+        tree = self.query_one("#frame-tree", Tree)
+        tree.show_root = False
+        tree.root.expand()
+        tree.root.remove_children()
+        for frame_id in self.trace_index.root_frame_ids:
+            self._add_frame_node(tree.root, frame_id)
+
+    def _add_frame_node(self, parent_node, frame_id: int) -> None:
+        assert self.trace_index is not None
+        frame = self.trace_index.frames[frame_id]
+        node = parent_node.add(
+            frame_label(frame),
+            data=frame_id,
+            expand=frame.depth < 1,
+            allow_expand=bool(frame.child_ids),
+        )
+        for child_id in frame.child_ids:
+            self._add_frame_node(node, child_id)
+
+    def _populate_event_table(self, frame_id: int, search_value: str) -> None:
+        assert self.trace_index is not None
+        table = self.query_one("#event-table", DataTable)
+        table.clear(columns=False)
+        frame = self.trace_index.frames[frame_id]
+        query = search_value.strip().lower()
+        self.current_event_rows = []
+        for event_index in frame.event_indices:
+            event = self.trace_index.events[event_index]
+            if query and query not in event_search_text(event):
+                continue
+            row_number = len(self.current_event_rows)
+            self.current_event_rows.append(event_index)
+            table.add_row(
+                str(event_index),
+                next(iter(event)),
+                summarize_event(event),
+                key=str(row_number),
+            )
+
+        if self.current_event_rows:
+            table.move_cursor(row=0, column=0)
+            self._select_event_row(0, move_cursor=False)
+        else:
+            self.selected_event_index = None
+            self._render_detail_text(frame_id=frame_id, event_index=None)
+
+    def _select_event_row(self, row_index: int, *, move_cursor: bool = True) -> None:
+        if row_index < 0 or row_index >= len(self.current_event_rows):
+            return
+        event_index = self.current_event_rows[row_index]
+        self.selected_event_index = event_index
+        if move_cursor:
+            table = self.query_one("#event-table", DataTable)
+            table.move_cursor(row=row_index, column=0)
+        self._render_detail_text(frame_id=self.selected_frame_id, event_index=event_index)
+
+    def _show_frame_detail(self, frame_id: int) -> None:
+        self._render_detail_text(frame_id=frame_id, event_index=self.selected_event_index)
+
+    def _render_detail_text(self, *, frame_id: int | None, event_index: int | None) -> None:
+        assert self.trace_index is not None
+        detail = self.query_one("#detail-pane", Static)
+        if frame_id is None:
+            detail.update("No frame selected")
+            return
+
+        frame = self.trace_index.frames[frame_id]
+        event_kind_counts: dict[str, int] = {}
+        for event_index in frame.event_indices:
+            name = next(iter(self.trace_index.events[event_index]))
+            event_kind_counts[name] = event_kind_counts.get(name, 0) + 1
+        counts_text = ", ".join(f"{name}={count}" for name, count in sorted(event_kind_counts.items()))
+        lines = [
+            f"frame {frame.frame_id}: {frame.name}",
+            f"depth: {frame.depth}",
+            f"parent: {frame.parent_id}",
+            f"children: {len(frame.child_ids)}",
+            f"event count: {len(frame.event_indices)}",
+            f"gas delta: {frame.gas_delta}",
+            f"event kinds: {counts_text or '<none>'}",
+            "",
+            "open event:",
+            json.dumps(frame.open_event, ensure_ascii=True, indent=2) if frame.open_event else "<none>",
+        ]
+
+        if event_index is not None and 0 <= event_index < len(self.trace_index.events):
+            lines.extend(
+                [
+                    "",
+                    f"selected event #{event_index}:",
+                    json.dumps(self.trace_index.events[event_index], ensure_ascii=True, indent=2),
+                ]
+            )
+
+        detail.update("\n".join(lines))
+
+    def _update_summary(self) -> None:
+        assert self.trace_index is not None
+        summary = self.query_one("#summary", Static)
+        lines = [
+            f"path: {self.trace_index.path.name}",
+            f"version: {self.trace_index.version}",
+            f"frames: {len(self.trace_index.frames)}",
+            f"events: {len(self.trace_index.events)}",
+            "mouse: click frames and rows",
+            "keys: q quit | f search | esc clear",
+        ]
+        summary.update("\n".join(lines))
+
+
+def run_tui(trace: str, traces_dir: Path) -> int:
+    trace_path = resolve_trace_path(trace, traces_dir)
+    app = TraceTUI(trace_path)
+    app.run()
+    return 0

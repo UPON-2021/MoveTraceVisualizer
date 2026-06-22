@@ -3,10 +3,11 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-from typing import Iterable
 
 from trace_debugger.analyzer import summarize_trace
 from trace_debugger.parser import event_body, event_kind, iter_trace_events
+from trace_debugger.paths import list_all_traces, resolve_trace_path, resolve_trace_paths
+from trace_debugger.tui import run_tui
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -42,6 +43,9 @@ def build_parser() -> argparse.ArgumentParser:
     find_parser.add_argument("--opcode", help="Match opcode on Instruction events")
     find_parser.add_argument("--effect", help="Match effect kind on Effect events")
     find_parser.add_argument("--limit", type=int, default=20, help="Maximum matching events to print")
+
+    tui_parser = subparsers.add_parser("tui", help="Open the interactive trace browser")
+    tui_parser.add_argument("trace", help="Trace file name or path")
 
     return parser
 
@@ -91,6 +95,9 @@ def main() -> int:
                 if matches >= args.limit:
                     break
         return 0
+
+    if args.command == "tui":
+        return run_tui(args.trace, args.traces_dir)
 
     raise SystemExit(f"unknown command: {args.command}")
 
@@ -166,26 +173,3 @@ def matches_event(
 
     return True
 
-
-def list_all_traces(traces_dir: Path) -> list[Path]:
-    return sorted(
-        path
-        for path in traces_dir.iterdir()
-        if path.is_file() and path.name.endswith((".json", ".json.zst", ".ndjson", ".ndjson.zst"))
-    )
-
-
-def resolve_trace_paths(traces_dir: Path, pattern: str) -> Iterable[Path]:
-    return sorted(path for path in traces_dir.glob(pattern) if path.is_file())
-
-
-def resolve_trace_path(raw: str | None, traces_dir: Path) -> Path:
-    if raw is None:
-        raise SystemExit("trace path is required")
-    candidate = Path(raw)
-    if candidate.exists():
-        return candidate
-    candidate = traces_dir / raw
-    if candidate.exists():
-        return candidate
-    raise SystemExit(f"trace not found: {raw}")

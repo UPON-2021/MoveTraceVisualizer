@@ -78,6 +78,7 @@ Design preference:
   - `summary`
   - `tail`
   - `find`
+  - `tui`
 - Parsing is streaming and line-oriented
 - Supported input formats:
   - `.json`
@@ -85,6 +86,17 @@ Design preference:
   - `.json.zst`
   - `.ndjson.zst`
 - `.zst` decompression uses system `zstd -dc`
+- TUI built with `Textual`
+
+## TUI Design
+
+- Left pane: frame tree from the reconstructed call graph
+- Top-right pane: events inside the currently selected frame
+- Bottom-right pane: frame metadata and full JSON for the selected event
+- Search input filters only the current frame's event list
+- Mouse support is provided through Textual widgets:
+  - click frame tree nodes
+  - click event rows
 
 ## Validation Performed
 
@@ -94,6 +106,7 @@ Commands run successfully against the real sample trace:
 - `uv run --project tool trace-debugger summary traces/sudo_core__position_tests_audit__test_user_trade_open_to_close_flow_audit.json.zst --top 5`
 - `uv run --project tool trace-debugger find traces/sudo_core__position_tests_audit__test_user_trade_open_to_close_flow_audit.json.zst --kind OpenFrame --module decimal --function from_u64 --limit 3`
 - `uv run --project tool trace-debugger tail traces/sudo_core__position_tests_audit__test_user_trade_open_to_close_flow_audit.json.zst -n 3`
+- `uv run --project tool trace-debugger tui traces/sudo_core__position_tests_audit__test_user_trade_open_to_close_flow_audit.json.zst`
 
 Observed summary values for the sample trace:
 
@@ -105,7 +118,16 @@ Observed summary values for the sample trace:
 Tests run:
 
 - `uv run --project tool python -m pytest tool/tests`
-- Result: 4 tests passed
+- Result before TUI: 4 tests passed
+- Result after TUI: 6 tests passed
+
+TUI-specific test coverage:
+
+- default frame selection loads events
+- search filters the current frame event list
+- selecting a child frame updates the event table
+- event selection updates the detail pane
+- mouse click on the event table updates selection
 
 ## Fixes Applied During Validation
 
@@ -115,5 +137,5 @@ Tests run:
 
 ## Remaining Work
 
-- Create/switch to a dedicated git branch if desired
-- Stage and commit only the new `tool/` files
+- Real-trace TUI smoke verification should be rerun after any major UI refactor
+- If needed later, add cross-frame navigation from an event row to child frame / parent frame

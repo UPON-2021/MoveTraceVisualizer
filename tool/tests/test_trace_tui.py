@@ -25,7 +25,10 @@ def sample_trace_events() -> list[dict]:
                 "frame": {
                     "frame_id": 0,
                     "function_name": "entry",
-                    "module": {"name": "sample"},
+                    "module": {
+                        "name": "sample",
+                        "address": "0000000000000000000000000000000000000000000000000000000000000000",
+                    },
                 },
                 "gas_left": 100,
             }
@@ -37,7 +40,10 @@ def sample_trace_events() -> list[dict]:
                 "frame": {
                     "frame_id": 1,
                     "function_name": "helper",
-                    "module": {"name": "sample"},
+                    "module": {
+                        "name": "sample",
+                        "address": "0000000000000000000000000000000000000000000000000000000000000000",
+                    },
                 },
                 "gas_left": 95,
             }
@@ -139,6 +145,52 @@ async def test_tui_event_panel_filters_and_updates_detail(tmp_path: Path) -> Non
         detail = app.query_one("#detail-content")
         rendered = str(detail.visual)
         assert '"Write"' in rendered
+
+
+@pytest.mark.asyncio
+async def test_tui_pretty_detail_view_shows_formatted_frame_data(tmp_path: Path) -> None:
+    trace_path = tmp_path / "sample.json"
+    write_trace(trace_path, sample_trace_events())
+
+    app = TraceTUI(trace_path)
+    async with app.run_test(size=(140, 50)) as pilot:
+        await pilot.pause()
+        await pilot.double_click("#frame-tree", offset=(3, 1))
+        await pilot.pause()
+
+        await pilot.click("#detail-pretty-toggle")
+        await pilot.pause()
+
+        assert app.detail_view_mode == "pretty"
+        detail = app.query_one("#detail-content")
+        rendered = str(detail.visual)
+        assert "0000000000000000000000000000000000000000000000000000000000000000::sample::helper" in rendered
+        assert "\nhelper\n" in rendered
+        assert "input" in rendered
+        assert "output" in rendered
+
+
+@pytest.mark.asyncio
+async def test_tui_can_switch_back_to_raw_detail_view(tmp_path: Path) -> None:
+    trace_path = tmp_path / "sample.json"
+    write_trace(trace_path, sample_trace_events())
+
+    app = TraceTUI(trace_path)
+    async with app.run_test(size=(140, 50)) as pilot:
+        await pilot.pause()
+        await pilot.double_click("#frame-tree", offset=(3, 1))
+        await pilot.pause()
+
+        await pilot.click("#detail-pretty-toggle")
+        await pilot.pause()
+        await pilot.click("#detail-raw-toggle")
+        await pilot.pause()
+
+        assert app.detail_view_mode == "raw"
+        detail = app.query_one("#detail-content")
+        rendered = str(detail.visual)
+        assert "frame 1: sample::helper" in rendered
+        assert "open event:" in rendered
 
 
 @pytest.mark.asyncio

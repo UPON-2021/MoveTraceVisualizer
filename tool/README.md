@@ -87,6 +87,9 @@ Current TUI workflow:
 - top right: event table for the selected frame
 - bottom right: frame metadata plus full JSON for the selected event
 - search box: filter the current frame's events by kind, opcode, effect name, or free text
+- detail pane can switch between:
+  - `Raw`: original JSON-oriented detail
+  - `Pretty`: formatted frame view showing `address::module::function`, `function_name`, `input`, and `output`
 
 Mouse and keyboard:
 

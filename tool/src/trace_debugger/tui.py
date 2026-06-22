@@ -15,6 +15,7 @@ from trace_debugger.model import (
     TraceIndex,
     build_trace_index,
     event_search_text,
+    frame_display_path,
     frame_label,
     summarize_event,
 )
@@ -136,6 +137,17 @@ class TraceTUI(App[None]):
         border: solid $panel;
     }
 
+    #detail-toolbar {
+        height: 3;
+        margin: 0 0 1 0;
+    }
+
+    #detail-raw-toggle,
+    #detail-pretty-toggle {
+        width: 14;
+        margin: 0 1 0 0;
+    }
+
     #detail-content {
         width: 100%;
     }
@@ -165,6 +177,7 @@ class TraceTUI(App[None]):
     selected_frame_id: reactive[int | None] = reactive(None)
     selected_event_index: reactive[int | None] = reactive(None)
     event_panel_visible: reactive[bool] = reactive(False)
+    detail_view_mode: reactive[str] = reactive("raw")
 
     def __init__(self, trace_path: Path) -> None:
         super().__init__()
@@ -193,6 +206,9 @@ class TraceTUI(App[None]):
                         )
                         yield DataTable(id="event-table", zebra_stripes=True, cursor_type="row")
                         with VerticalScroll(id="detail-pane"):
+                            with Horizontal(id="detail-toolbar"):
+                                yield Button("Raw", id="detail-raw-toggle", compact=True)
+                                yield Button("Pretty", id="detail-pretty-toggle", compact=True)
                             yield Static(id="detail-content")
         yield Footer()
 
@@ -207,6 +223,7 @@ class TraceTUI(App[None]):
         self._populate_tree()
         self._update_summary()
         self._sync_view_mode()
+        self._update_detail_toggle_buttons()
 
         if self.trace_index.root_frame_ids:
             self.select_frame(self.trace_index.root_frame_ids[0], populate_events=False)
@@ -269,6 +286,14 @@ class TraceTUI(App[None]):
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "close-events":
             self.close_event_panel()
+        elif event.button.id == "detail-raw-toggle":
+            self.detail_view_mode = "raw"
+            self._update_detail_toggle_buttons()
+            self._show_frame_detail(self.selected_frame_id)
+        elif event.button.id == "detail-pretty-toggle":
+            self.detail_view_mode = "pretty"
+            self._update_detail_toggle_buttons()
+            self._show_frame_detail(self.selected_frame_id)
 
     def on_resize_drag_started(self, event: ResizeDragStarted) -> None:
         self._apply_split_width(event.screen_x)
@@ -367,6 +392,10 @@ class TraceTUI(App[None]):
             return
 
         frame = self.trace_index.frames[frame_id]
+        if self.detail_view_mode == "pretty":
+            detail.update(self._render_pretty_detail(frame_id=frame_id, event_index=event_index))
+            return
+
         event_kind_counts: dict[str, int] = {}
         for event_index in frame.event_indices:
             name = next(iter(self.trace_index.events[event_index]))
@@ -396,6 +425,31 @@ class TraceTUI(App[None]):
 
         detail.update("\n".join(lines))
 
+    def _render_pretty_detail(self, *, frame_id: int, event_index: int | None) -> str:
+        assert self.trace_index is not None
+        frame = self.trace_index.frames[frame_id]
+        lines = [
+            frame_display_path(frame),
+            frame.function,
+            "input",
+            json.dumps(frame.inputs, ensure_ascii=True, indent=2) if frame.inputs else "[]",
+            "output",
+            json.dumps(frame.outputs, ensure_ascii=True, indent=2) if frame.outputs else "[]",
+        ]
+
+        if event_index is not None and 0 <= event_index < len(self.trace_index.events):
+            event = self.trace_index.events[event_index]
+            lines.extend(
+                [
+                    "",
+                    "selected_event",
+                    next(iter(event)),
+                    json.dumps(event, ensure_ascii=True, indent=2),
+                ]
+            )
+
+        return "\n".join(lines)
+
     def _update_summary(self) -> None:
         assert self.trace_index is not None
         lines = [
@@ -415,6 +469,12 @@ class TraceTUI(App[None]):
         tree_page.display = not self.event_panel_visible
         split_page.display = self.event_panel_visible
         self._set_split_left_width(self.split_left_width)
+
+    def _update_detail_toggle_buttons(self) -> None:
+        raw_button = self.query_one("#detail-raw-toggle", Button)
+        pretty_button = self.query_one("#detail-pretty-toggle", Button)
+        raw_button.variant = "primary" if self.detail_view_mode == "raw" else "default"
+        pretty_button.variant = "primary" if self.detail_view_mode == "pretty" else "default"
 
     def _apply_split_width(self, screen_x: float) -> None:
         left_pane = self.query_one("#split-left-pane", Vertical)

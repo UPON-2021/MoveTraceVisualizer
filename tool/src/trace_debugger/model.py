@@ -30,6 +30,26 @@ class FrameRecord:
             return None
         return self.gas_open - self.gas_close
 
+    @property
+    def address(self) -> str:
+        if self.open_event is None:
+            return "<address>"
+        frame = self.open_event["OpenFrame"]["frame"]
+        return frame.get("module", {}).get("address") or frame.get("address", "<address>")
+
+    @property
+    def inputs(self) -> list[Any]:
+        if self.open_event is None:
+            return []
+        frame = self.open_event["OpenFrame"]["frame"]
+        return frame.get("parameters", [])
+
+    @property
+    def outputs(self) -> list[Any]:
+        if self.close_event is None:
+            return []
+        return self.close_event.get("CloseFrame", {}).get("return_", [])
+
 
 @dataclass(slots=True)
 class TraceIndex:
@@ -157,6 +177,10 @@ def event_search_text(event: dict[str, Any]) -> str:
 
     parts.append(str(body))
     return " ".join(parts).lower()
+
+
+def frame_display_path(frame: FrameRecord) -> str:
+    return f"{frame.address}::{frame.module}::{frame.function}"
 
 
 def _as_int(value: Any) -> int | None:

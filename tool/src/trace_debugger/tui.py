@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from textual.app import App, ComposeResult
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.reactive import reactive
 from textual.widgets import DataTable, Footer, Header, Input, Static, Tree
 
@@ -50,7 +50,10 @@ class TraceTUI(App[None]):
     #detail-pane {
         height: 16;
         border: solid $panel;
-        overflow: auto;
+    }
+
+    #detail-content {
+        width: 100%;
     }
 
     #search {
@@ -89,7 +92,8 @@ class TraceTUI(App[None]):
                 yield Static(id="summary")
             with Vertical(id="right-pane"):
                 yield DataTable(id="event-table", zebra_stripes=True, cursor_type="row")
-                yield Static(id="detail-pane")
+                with VerticalScroll(id="detail-pane"):
+                    yield Static(id="detail-content")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -204,7 +208,7 @@ class TraceTUI(App[None]):
 
     def _render_detail_text(self, *, frame_id: int | None, event_index: int | None) -> None:
         assert self.trace_index is not None
-        detail = self.query_one("#detail-pane", Static)
+        detail = self.query_one("#detail-content", Static)
         if frame_id is None:
             detail.update("No frame selected")
             return

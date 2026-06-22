@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from textual.containers import VerticalScroll
+
 from trace_debugger.tui import TraceTUI
 
 
@@ -81,7 +83,7 @@ async def test_tui_loads_frames_and_filters_events(tmp_path: Path) -> None:
         await pilot.press("enter")
         await pilot.pause()
 
-        detail = app.query_one("#detail-pane")
+        detail = app.query_one("#detail-content")
         rendered = str(detail.visual)
         assert "frame 1: sample::helper" in rendered
         assert '"Write"' in rendered
@@ -120,7 +122,7 @@ async def test_tui_mouse_click_selects_event_table(tmp_path: Path) -> None:
         await pilot.pause()
 
         assert app.selected_event_index is not None
-        detail = app.query_one("#detail-pane")
+        detail = app.query_one("#detail-content")
         rendered = str(detail.visual)
         assert "selected event #" in rendered
 
@@ -168,5 +170,43 @@ async def test_tui_mouse_click_selects_child_frame(tmp_path: Path) -> None:
         await pilot.pause()
 
         assert app.selected_frame_id == 1
-        detail = app.query_one("#detail-pane")
+        detail = app.query_one("#detail-content")
         assert "frame 1: sample::helper" in str(detail.visual)
+
+
+@pytest.mark.asyncio
+async def test_tui_detail_pane_is_scrollable_for_long_content(tmp_path: Path) -> None:
+    trace_path = tmp_path / "sample.json"
+    huge_payload = {"blob": "x" * 12000}
+    write_trace(
+        trace_path,
+        [
+            {"version": 3},
+            {
+                "OpenFrame": {
+                    "frame": {
+                        "frame_id": 0,
+                        "function_name": "entry",
+                        "module": {"name": "sample"},
+                    },
+                    "gas_left": 100,
+                }
+            },
+            {"Effect": {"Push": huge_payload}},
+            {"CloseFrame": {"frame_id": 0, "gas_left": 90}},
+        ],
+    )
+
+    app = TraceTUI(trace_path)
+    async with app.run_test(size=(140, 40)) as pilot:
+        await pilot.pause()
+
+        detail_container = app.query_one("#detail-pane", VerticalScroll)
+        assert detail_container.max_scroll_y > 0
+
+        before = detail_container.scroll_y
+        await pilot.click("#detail-pane", offset=(5, 5))
+        await pilot.press("pagedown")
+        await pilot.pause()
+
+        assert detail_container.scroll_y > before

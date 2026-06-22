@@ -164,10 +164,12 @@ async def test_tui_pretty_detail_view_shows_formatted_frame_data(tmp_path: Path)
         assert app.detail_view_mode == "pretty"
         detail = app.query_one("#detail-content")
         rendered = str(detail.visual)
+        assert "Frame Object" in rendered
+        assert "Type" in rendered
         assert "0000000000000000000000000000000000000000000000000000000000000000::sample::helper" in rendered
-        assert "\nhelper\n" in rendered
-        assert "input" in rendered
-        assert "output" in rendered
+        assert "Function" in rendered
+        assert "Input" in rendered
+        assert "Output" in rendered
 
 
 @pytest.mark.asyncio

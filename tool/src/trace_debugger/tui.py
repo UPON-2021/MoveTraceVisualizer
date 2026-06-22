@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import textwrap
 from pathlib import Path
 
 from textual import events
@@ -428,27 +429,34 @@ class TraceTUI(App[None]):
     def _render_pretty_detail(self, *, frame_id: int, event_index: int | None) -> str:
         assert self.trace_index is not None
         frame = self.trace_index.frames[frame_id]
-        lines = [
-            frame_display_path(frame),
-            frame.function,
-            "input",
-            json.dumps(frame.inputs, ensure_ascii=True, indent=2) if frame.inputs else "[]",
-            "output",
-            json.dumps(frame.outputs, ensure_ascii=True, indent=2) if frame.outputs else "[]",
+        rows = [
+            ("Type", frame_display_path(frame)),
+            ("Function", frame.function),
+            ("Frame ID", str(frame.frame_id)),
+            ("Depth", str(frame.depth)),
+            ("Parent", str(frame.parent_id)),
+            ("Children", str(len(frame.child_ids))),
+            ("Events", str(len(frame.event_indices))),
+            ("Gas Delta", str(frame.gas_delta)),
+        ]
+        sections = [
+            ("Input", self._json_block(frame.inputs)),
+            ("Output", self._json_block(frame.outputs)),
         ]
 
         if event_index is not None and 0 <= event_index < len(self.trace_index.events):
             event = self.trace_index.events[event_index]
-            lines.extend(
-                [
-                    "",
-                    "selected_event",
-                    next(iter(event)),
-                    json.dumps(event, ensure_ascii=True, indent=2),
-                ]
+            sections.append(
+                (
+                    "Selected Event",
+                    [
+                        f"Kind: {next(iter(event))}",
+                        *self._json_block(event),
+                    ],
+                )
             )
 
-        return "\n".join(lines)
+        return self._render_sui_style_block("Frame Object", rows, sections)
 
     def _update_summary(self) -> None:
         assert self.trace_index is not None
@@ -492,6 +500,66 @@ class TraceTUI(App[None]):
         clamped = clamp(width, 28, max(40, page_width - 36))
         self.split_left_width = clamped
         left_pane.styles.width = clamped
+
+    def _json_block(self, value) -> list[str]:
+        rendered = json.dumps(value if value else [], ensure_ascii=True, indent=2)
+        return rendered.splitlines() or ["[]"]
+
+    def _render_sui_style_block(
+        self,
+        title: str,
+        rows: list[tuple[str, str]],
+        sections: list[tuple[str, list[str]]],
+    ) -> str:
+        raw_lines: list[str] = []
+        for label, value in rows:
+            raw_lines.append(f"{label:<10} {value}")
+        for section_title, block_lines in sections:
+            raw_lines.append(f"[[{section_title}]]")
+            raw_lines.extend(block_lines or ["[]"])
+
+        content_width = max(36, min(96, max(len(line) for line in raw_lines) if raw_lines else 36))
+        output = [self._box_top(title, content_width)]
+
+        for label, value in rows:
+            wrapped = self._wrap_line(f"{label:<10} {value}", content_width)
+            for line in wrapped:
+                output.append(self._box_line(line, content_width))
+
+        for section_title, block_lines in sections:
+            output.append(self._box_divider(section_title, content_width))
+            for line in block_lines or ["[]"]:
+                for wrapped in self._wrap_line(line, content_width):
+                    output.append(self._box_line(wrapped, content_width))
+
+        output.append(self._box_bottom(content_width))
+        return "\n".join(output)
+
+    def _wrap_line(self, line: str, width: int) -> list[str]:
+        if not line:
+            return [""]
+        return textwrap.wrap(
+            line,
+            width=width,
+            replace_whitespace=False,
+            drop_whitespace=False,
+            break_long_words=True,
+            break_on_hyphens=False,
+        ) or [line]
+
+    def _box_top(self, title: str, width: int) -> str:
+        fill = max(0, width - len(title) - 2)
+        return f"╭─ {title} " + ("─" * fill) + "╮"
+
+    def _box_divider(self, title: str, width: int) -> str:
+        fill = max(0, width - len(title) - 2)
+        return f"├─ {title} " + ("─" * fill) + "┤"
+
+    def _box_line(self, line: str, width: int) -> str:
+        return f"│ {line.ljust(width)} │"
+
+    def _box_bottom(self, width: int) -> str:
+        return "╰" + ("─" * (width + 2)) + "╯"
 
 
 def run_tui(trace: str, traces_dir: Path) -> int:

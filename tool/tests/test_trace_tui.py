@@ -348,3 +348,32 @@ async def test_tui_split_handle_resizes_frame_tree_width(tmp_path: Path) -> None
         assert app.split_left_width > before
         assert left_pane.styles.width is not None
         assert int(left_pane.styles.width.value) == app.split_left_width
+
+
+@pytest.mark.asyncio
+async def test_tui_pretty_detail_width_tracks_detail_pane_width(tmp_path: Path) -> None:
+    trace_path = tmp_path / "sample.json"
+    write_trace(trace_path, sample_trace_events())
+
+    app = TraceTUI(trace_path)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await pilot.pause()
+        await pilot.double_click("#frame-tree", offset=(3, 1))
+        await pilot.pause()
+        await pilot.click("#detail-pretty-toggle")
+        await pilot.pause()
+
+        detail_content = app.query_one("#detail-content")
+        before_width = detail_content.region.width
+        before_rendered = str(detail_content.visual).splitlines()[0]
+
+        await pilot.mouse_down("#split-resize-handle", offset=(0, 5))
+        await pilot.hover("#split-resize-handle", offset=(20, 5))
+        await pilot.mouse_up("#split-resize-handle", offset=(20, 5))
+        await pilot.pause()
+
+        after_width = detail_content.region.width
+        after_rendered = str(detail_content.visual).splitlines()[0]
+
+        assert after_width != before_width
+        assert len(after_rendered) != len(before_rendered)

@@ -305,6 +305,9 @@ class TraceTUI(App[None]):
     def on_resize_drag_ended(self, event: ResizeDragEnded) -> None:
         self._apply_split_width(event.screen_x)
 
+    def on_resize(self, event: events.Resize) -> None:
+        self._refresh_detail_view()
+
     def select_frame(self, frame_id: int, *, populate_events: bool) -> None:
         self.selected_frame_id = frame_id
         self._show_frame_detail(frame_id)
@@ -429,7 +432,7 @@ class TraceTUI(App[None]):
     def _render_pretty_detail(self, *, frame_id: int, event_index: int | None) -> str:
         assert self.trace_index is not None
         frame = self.trace_index.frames[frame_id]
-        content_width = 92
+        content_width = self._detail_content_width()
         blocks = [
             self._render_box_block(
                 "Frame Object",
@@ -502,6 +505,19 @@ class TraceTUI(App[None]):
         clamped = clamp(width, 28, max(40, page_width - 36))
         self.split_left_width = clamped
         left_pane.styles.width = clamped
+        self.call_after_refresh(self._refresh_detail_view)
+
+    def _refresh_detail_view(self) -> None:
+        if self.trace_index is None or self.selected_frame_id is None:
+            return
+        self._render_detail_text(frame_id=self.selected_frame_id, event_index=self.selected_event_index)
+
+    def _detail_content_width(self) -> int:
+        detail = self.query_one("#detail-content", Static)
+        width = detail.region.width
+        if width <= 0:
+            width = detail.size.width
+        return max(36, width - 4)
 
     def _render_frame_summary_lines(self, frame, width: int) -> list[str]:
         rows = [

@@ -1,0 +1,22 @@
+[project]
+name = "trace-debugger"
+version = "0.1.0"
+description = "Trace analysis utility for sudo-core execution traces"
+readme = "README.md"
+authors = [
+    { name = "UPON-2021", email = "93699115+UPON-2021@users.noreply.github.com" }
+]
+requires-python = ">=3.11"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4.1",
+]
+
+[project.scripts]
+trace-debugger = "trace_debugger:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

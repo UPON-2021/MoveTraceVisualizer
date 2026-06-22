@@ -1,0 +1,119 @@
+# Trace Debugger Context
+
+This file is the continuation anchor for the `tool/` work so later turns do not need to rediscover the same facts.
+
+## Scope
+
+- Create a small Python tool under `tool/` with `uv`.
+- The tool is for inspecting traces under the repository `traces/` directory.
+- Keep changes scoped to `tool/` unless a later step truly needs a repo-level change.
+
+## Confirmed Repository Facts
+
+- Repository root: `/Users/upon/Desktop/Audit/2026-06-SUDO/06-18/sudo-contracts-theo-pyth-pro-support/sudo-core`
+- Current branch when work started: `main`
+- `git` worktree was already dirty before this task. Do not touch unrelated modified files.
+- `uv init` succeeded on `2026-06-22` and created `tool/`.
+- `.git` writes are sandbox-restricted here, so branch creation / staging / commit likely need escalation.
+
+## Confirmed Trace Format
+
+Sample file:
+
+- `traces/sudo_core__position_tests_audit__test_user_trade_open_to_close_flow_audit.json.zst`
+
+Observed facts:
+
+- Compression: Zstandard
+- Payload format: NDJSON, one JSON object per line
+- Event stream starts with `{"version": 3}`
+- Main event kinds seen in the sample:
+  - `OpenFrame`
+  - `Instruction`
+  - `Effect`
+  - `CloseFrame`
+
+Observed counts in the sample:
+
+- `Effect`: 3811
+- `Instruction`: 2299
+- `OpenFrame`: 198
+- `CloseFrame`: 198
+- `version`: 1
+
+Observed effect kinds in the sample:
+
+- `Push`
+- `Pop`
+- `Read`
+- `Write`
+
+Observed instruction patterns:
+
+- Frequent opcodes include `MOVE_LOC`, `READ_REF`, `RET`, `COPY_LOC`, `IMM_BORROW_FIELD`, `CALL`, `ST_LOC`, `BR_FALSE`, `BRANCH`, `PACK`.
+
+## Implementation Direction
+
+Build a small streaming parser and CLI with no third-party Python dependencies if possible.
+
+Planned commands:
+
+- `list`: list trace files under a directory
+- `summary`: summarize one trace or all traces
+- `tail`: show the last N parsed events
+- `find`: filter events by function/module/opcode/effect
+
+Design preference:
+
+- Stream events line-by-line
+- Support both plain `.json`/`.ndjson` and `.zst`
+- For `.zst`, use system `zstd -dc` to avoid pulling Python packages unless later needed
+
+## Implemented
+
+- `tool/` created with `uv init`
+- Local package name: `trace-debugger`
+- CLI commands implemented:
+  - `list`
+  - `summary`
+  - `tail`
+  - `find`
+- Parsing is streaming and line-oriented
+- Supported input formats:
+  - `.json`
+  - `.ndjson`
+  - `.json.zst`
+  - `.ndjson.zst`
+- `.zst` decompression uses system `zstd -dc`
+
+## Validation Performed
+
+Commands run successfully against the real sample trace:
+
+- `uv run --project tool trace-debugger list`
+- `uv run --project tool trace-debugger summary traces/sudo_core__position_tests_audit__test_user_trade_open_to_close_flow_audit.json.zst --top 5`
+- `uv run --project tool trace-debugger find traces/sudo_core__position_tests_audit__test_user_trade_open_to_close_flow_audit.json.zst --kind OpenFrame --module decimal --function from_u64 --limit 3`
+- `uv run --project tool trace-debugger tail traces/sudo_core__position_tests_audit__test_user_trade_open_to_close_flow_audit.json.zst -n 3`
+
+Observed summary values for the sample trace:
+
+- total events: 6507
+- max frame depth: 6
+- top frame by call count: `balance::value` with 16 calls
+- top frame gas delta: `position_tests_audit::test_user_trade_open_to_close_flow_audit` with 20199
+
+Tests run:
+
+- `uv run --project tool python -m pytest tool/tests`
+- Result: 4 tests passed
+
+## Fixes Applied During Validation
+
+- Accept early-terminated `zstd` pipe exit `-13` when a consumer intentionally stops reading early, such as `find --limit 3`
+- Correct `OpenFrame` gas extraction to read from the event body instead of the nested `frame` payload
+- Improve nested write-location formatting for summary output
+
+## Remaining Work
+
+- Create/switch to a dedicated git branch if desired
+- Stage and commit only the new `tool/` files

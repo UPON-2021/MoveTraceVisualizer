@@ -5,8 +5,10 @@ from pathlib import Path
 
 from textual import events
 from textual.app import App, ComposeResult
+from textual.geometry import clamp
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.reactive import reactive
+from textual.widget import Widget
 from textual.widgets import Button, DataTable, Footer, Header, Input, Static, Tree
 
 from trace_debugger.model import (
@@ -17,6 +19,59 @@ from trace_debugger.model import (
     summarize_event,
 )
 from trace_debugger.paths import resolve_trace_path
+
+
+class PaneResizeHandle(Widget):
+    DEFAULT_CSS = """
+    PaneResizeHandle {
+        width: 1;
+        min-width: 1;
+        background: $surface;
+    }
+
+    PaneResizeHandle.-dragging {
+        background: $accent;
+    }
+    """
+
+    def on_mouse_down(self, event: events.MouseDown) -> None:
+        self.capture_mouse()
+        self.add_class("-dragging")
+        self.post_message(ResizeDragStarted(self, event.screen_x or 0))
+        event.stop()
+
+    def on_mouse_move(self, event: events.MouseMove) -> None:
+        if self.has_class("-dragging"):
+            self.post_message(ResizeDragged(self, event.screen_x or 0))
+            event.stop()
+
+    def on_mouse_up(self, event: events.MouseUp) -> None:
+        if self.has_class("-dragging"):
+            self.release_mouse()
+            self.remove_class("-dragging")
+            self.post_message(ResizeDragEnded(self, event.screen_x or 0))
+            event.stop()
+
+
+class ResizeDragStarted(events.Message):
+    def __init__(self, sender: Widget, screen_x: float) -> None:
+        super().__init__()
+        self.sender = sender
+        self.screen_x = screen_x
+
+
+class ResizeDragged(events.Message):
+    def __init__(self, sender: Widget, screen_x: float) -> None:
+        super().__init__()
+        self.sender = sender
+        self.screen_x = screen_x
+
+
+class ResizeDragEnded(events.Message):
+    def __init__(self, sender: Widget, screen_x: float) -> None:
+        super().__init__()
+        self.sender = sender
+        self.screen_x = screen_x
 
 
 class TraceTUI(App[None]):
@@ -47,6 +102,10 @@ class TraceTUI(App[None]):
         width: 34;
         min-width: 28;
         border: solid $panel;
+    }
+
+    #split-resize-handle {
+        height: 1fr;
     }
 
     #right-pane,
@@ -112,6 +171,7 @@ class TraceTUI(App[None]):
         self.trace_path = trace_path
         self.trace_index: TraceIndex | None = None
         self.current_event_rows: list[int] = []
+        self.split_left_width = 34
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -124,6 +184,7 @@ class TraceTUI(App[None]):
                     with Vertical(id="split-left-pane"):
                         yield Tree("frames", id="split-frame-tree")
                         yield Static(id="summary-split")
+                    yield PaneResizeHandle(id="split-resize-handle")
                     with Vertical(id="split-right-pane"):
                         yield Button("Hide Events", id="close-events", compact=True)
                         yield Input(
@@ -208,6 +269,15 @@ class TraceTUI(App[None]):
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "close-events":
             self.close_event_panel()
+
+    def on_resize_drag_started(self, event: ResizeDragStarted) -> None:
+        self._apply_split_width(event.screen_x)
+
+    def on_resize_dragged(self, event: ResizeDragged) -> None:
+        self._apply_split_width(event.screen_x)
+
+    def on_resize_drag_ended(self, event: ResizeDragEnded) -> None:
+        self._apply_split_width(event.screen_x)
 
     def select_frame(self, frame_id: int, *, populate_events: bool) -> None:
         self.selected_frame_id = frame_id
@@ -344,6 +414,24 @@ class TraceTUI(App[None]):
         split_page = self.query_one("#split-page", Horizontal)
         tree_page.display = not self.event_panel_visible
         split_page.display = self.event_panel_visible
+        self._set_split_left_width(self.split_left_width)
+
+    def _apply_split_width(self, screen_x: float) -> None:
+        left_pane = self.query_one("#split-left-pane", Vertical)
+        split_page = self.query_one("#split-page", Horizontal)
+        page_region = split_page.region
+        if page_region.width <= 0:
+            return
+        target_width = int(screen_x - page_region.x)
+        self._set_split_left_width(target_width)
+
+    def _set_split_left_width(self, width: int) -> None:
+        left_pane = self.query_one("#split-left-pane", Vertical)
+        split_page = self.query_one("#split-page", Horizontal)
+        page_width = max(split_page.region.width, 80)
+        clamped = clamp(width, 28, max(40, page_width - 36))
+        self.split_left_width = clamped
+        left_pane.styles.width = clamped
 
 
 def run_tui(trace: str, traces_dir: Path) -> int:

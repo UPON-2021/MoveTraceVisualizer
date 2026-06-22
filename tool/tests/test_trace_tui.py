@@ -179,3 +179,28 @@ async def test_tui_detail_pane_is_scrollable_for_long_content(tmp_path: Path) ->
         await pilot.pause()
 
         assert detail_container.scroll_y > before
+
+
+@pytest.mark.asyncio
+async def test_tui_split_handle_resizes_frame_tree_width(tmp_path: Path) -> None:
+    trace_path = tmp_path / "sample.json"
+    write_trace(trace_path, sample_trace_events())
+
+    app = TraceTUI(trace_path)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await pilot.pause()
+        await pilot.double_click("#frame-tree", offset=(3, 1))
+        await pilot.pause()
+
+        left_pane = app.query_one("#split-left-pane", Vertical)
+        before = app.split_left_width
+
+        await pilot.mouse_down("#split-resize-handle", offset=(0, 5))
+        await pilot.hover("#split-resize-handle", offset=(12, 5))
+        await pilot.mouse_up("#split-resize-handle", offset=(12, 5))
+        await pilot.pause()
+
+        assert app.split_left_width != before
+        assert app.split_left_width > before
+        assert left_pane.styles.width is not None
+        assert int(left_pane.styles.width.value) == app.split_left_width

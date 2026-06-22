@@ -89,7 +89,22 @@ Current TUI workflow:
 - search box: filter the current frame's events by kind, opcode, effect name, or free text
 - detail pane can switch between:
   - `Raw`: original JSON-oriented detail
-  - `Pretty`: formatted frame view showing `address::module::function`, `function_name`, `input`, and `output`
+  - `Pretty`: formatted frame view showing `frame_path`, `function_name`, and recursive Sui CLI style object boxes for `Input` / `Output`
+
+The current page names used in the TUI are:
+
+- `左栏栈帧树`
+- `右上事件表`
+- `右下详情栏`
+- `顶部搜索框`
+- `左下概览`
+
+Tree-first mode:
+
+- default page shows only `左栏栈帧树`
+- double-clicking a stack frame opens the split page
+- `Hide Events` collapses the split page back to tree-first mode
+- the divider between `左栏栈帧树` and `右上事件表 + 右下详情栏` can be resized with the mouse
 
 Mouse and keyboard:
 

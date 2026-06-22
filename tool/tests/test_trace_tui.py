@@ -17,7 +17,31 @@ def write_trace(path: Path, events: list[dict]) -> None:
     )
 
 
+def runtime_scalar(type_name: str, value):
+    return {"RuntimeValue": {"value": {"type": type_name, "value": value}}}
+
+
+def runtime_struct(address: str, module: str, name: str, fields: list[list]):
+    return {
+        "RuntimeValue": {
+            "value": {
+                "type": "Struct",
+                "value": {
+                    "type_": {
+                        "address": address,
+                        "module": module,
+                        "name": name,
+                        "type_args": [],
+                    },
+                    "fields": fields,
+                },
+            }
+        }
+    }
+
+
 def sample_trace_events() -> list[dict]:
+    address = "0000000000000000000000000000000000000000000000000000000000000000"
     return [
         {"version": 3},
         {
@@ -27,14 +51,14 @@ def sample_trace_events() -> list[dict]:
                     "function_name": "entry",
                     "module": {
                         "name": "sample",
-                        "address": "0000000000000000000000000000000000000000000000000000000000000000",
+                        "address": address,
                     },
                 },
                 "gas_left": 100,
             }
         },
         {"Instruction": {"instruction": "LD_U64", "pc": 0}},
-        {"Effect": {"Push": {"RuntimeValue": {"value": {"type": "U64", "value": 7}}}}},
+        {"Effect": {"Push": runtime_scalar("U64", 7)}},
         {
             "OpenFrame": {
                 "frame": {
@@ -42,15 +66,75 @@ def sample_trace_events() -> list[dict]:
                     "function_name": "helper",
                     "module": {
                         "name": "sample",
-                        "address": "0000000000000000000000000000000000000000000000000000000000000000",
+                        "address": address,
                     },
+                    "parameters": [
+                        runtime_struct(
+                            address,
+                            "outer",
+                            "Outer",
+                            [
+                                ["count", {"type": "U64", "value": 7}],
+                                [
+                                    "inner",
+                                    {
+                                        "type": "Struct",
+                                        "value": {
+                                            "type_": {
+                                                "address": address,
+                                                "module": "inner",
+                                                "name": "Inner",
+                                                "type_args": [],
+                                            },
+                                            "fields": [["flag", {"type": "Bool", "value": True}]],
+                                        },
+                                    },
+                                ],
+                            ],
+                        )
+                    ],
                 },
                 "gas_left": 95,
             }
         },
         {"Instruction": {"instruction": "CALL", "pc": 1}},
         {"Effect": {"Write": {"location": {"Local": [1, 0]}}}},
-        {"CloseFrame": {"frame_id": 1, "gas_left": 90}},
+        {
+            "CloseFrame": {
+                "frame_id": 1,
+                "gas_left": 90,
+                "return_": [
+                    runtime_struct(
+                        address,
+                        "result",
+                        "Result",
+                        [
+                            ["ok", {"type": "Bool", "value": True}],
+                            [
+                                "payload",
+                                {
+                                    "type": "Struct",
+                                    "value": {
+                                        "type_": {
+                                            "address": address,
+                                            "module": "decimal",
+                                            "name": "Decimal",
+                                            "type_args": [],
+                                        },
+                                        "fields": [
+                                            [
+                                                "value",
+                                                {"type": "U256", "value": [1, 0, 0, 0]},
+                                            ]
+                                        ],
+                                    },
+                                },
+                            ],
+                        ],
+                    )
+                ],
+            }
+        },
         {"Instruction": {"instruction": "RET", "pc": 2}},
         {"CloseFrame": {"frame_id": 0, "gas_left": 80}},
     ]
@@ -165,11 +249,17 @@ async def test_tui_pretty_detail_view_shows_formatted_frame_data(tmp_path: Path)
         detail = app.query_one("#detail-content")
         rendered = str(detail.visual)
         assert "Frame Object" in rendered
-        assert "Type" in rendered
+        assert "frame_path:" in rendered
         assert "0000000000000000000000000000000000000000000000000000000000000000::sample::helper" in rendered
-        assert "Function" in rendered
+        assert "function_name:" in rendered
         assert "Input" in rendered
         assert "Output" in rendered
+        assert "╭─ type" in rendered
+        assert "├─ fields" in rendered
+        assert "0000000000000000000000000000000000000000000000000000000000000000::outer::Outer" in rendered
+        assert "0000000000000000000000000000000000000000000000000000000000000000::result::Result" in rendered
+        assert "0000000000000000000000000000000000000000000000000000000000000000::decimal::Decimal" in rendered
+        assert "payload:" in rendered
 
 
 @pytest.mark.asyncio

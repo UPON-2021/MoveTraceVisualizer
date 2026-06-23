@@ -139,6 +139,38 @@ Mouse and keyboard:
 - `Esc` clears search
 - `q` quits
 
+### `web`
+
+Open a Flask-based Web UI that mirrors the TUI workflow in a browser.
+
+```bash
+uv run --project tool trace-debugger web traces/sudo_core__position_tests_audit__test_user_trade_open_to_close_flow_audit.json.zst
+uv run --project tool trace-debugger web --host 127.0.0.1 --port 5050
+```
+
+Current Web UI workflow:
+
+- left pane: stack frame tree
+- top-right pane:
+  - `Events`
+  - `Bytecode`
+  - `Source`
+- bottom-right pane:
+  - `Raw`
+  - `Pretty`
+- debug toolbar:
+  - `Back`
+  - `Next`
+  - `Step Into`
+  - `Step Over`
+  - `Step Out`
+- event search filters only the current frame's events
+- `Source` and `Bytecode` preserve independent scroll positions
+- `Source` / `Bytecode` switching is local in the browser and does not clear the other pane's content
+- the page is viewport-locked, so code and detail panes scroll inside their own panels
+
+The Web UI reuses the same trace index, pretty renderer, source mapping, bytecode mapping, and debug navigation logic as the TUI.
+
 ## Notes
 
 - `.zst` support currently shells out to system `zstd -dc`.
@@ -152,6 +184,7 @@ Run the tool:
 ```bash
 uv run --project tool trace-debugger --help
 uv run --project tool trace-debugger tui traces/<trace-file>.json.zst
+uv run --project tool trace-debugger web traces/<trace-file>.json.zst --port 5050
 ```
 
 Run tests:

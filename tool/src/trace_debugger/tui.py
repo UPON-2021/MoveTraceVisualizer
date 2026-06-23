@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import json
-import textwrap
 from pathlib import Path
 
 from textual import events
@@ -17,12 +15,12 @@ from trace_debugger.model import (
     TraceIndex,
     build_trace_index,
     event_search_text,
-    frame_display_path,
     frame_label,
     summarize_event,
 )
+from trace_debugger.navigation import DebugNavigator
 from trace_debugger.paths import resolve_trace_path
-from trace_debugger.source_map import DebugInfoIndex, RenderedSourceSnippet
+from trace_debugger.rendering import TraceRenderer
 
 
 class PaneResizeHandle(Widget):
@@ -297,8 +295,8 @@ class TraceTUI(App[None]):
         self.debug_cursor = 0
         self._synchronizing_table = False
         self.project_root = project_root.resolve() if project_root is not None else self._guess_project_root(trace_path)
-        self.debug_info = DebugInfoIndex(self.project_root, artifact_dir="debug_info")
-        self.bytecode_info = DebugInfoIndex(self.project_root, artifact_dir="disassembly")
+        self.renderer: TraceRenderer | None = None
+        self.navigator: DebugNavigator | None = None
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -344,6 +342,8 @@ class TraceTUI(App[None]):
 
     def on_mount(self) -> None:
         self.trace_index = build_trace_index(self.trace_path)
+        self.renderer = TraceRenderer(self.trace_index, project_root=self.project_root)
+        self.navigator = DebugNavigator(self.trace_index)
         self.title = f"trace-debugger: {self.trace_path.name}"
         self.sub_title = "Double-click a frame to open its event browser"
 
@@ -588,85 +588,24 @@ class TraceTUI(App[None]):
 
     def _render_detail_text(self, *, frame_id: int | None, event_index: int | None) -> None:
         assert self.trace_index is not None
+        assert self.renderer is not None
         try:
             detail = self.query_one("#detail-content", Static)
         except NoMatches:
             return
-        if frame_id is None:
-            detail.update("No frame selected")
-            return
-
-        frame = self.trace_index.frames[frame_id]
-        selected_event = None
-        if event_index is not None and 0 <= event_index < len(self.trace_index.events):
-            selected_event = self.trace_index.events[event_index]
         if self.detail_view_mode == "pretty":
-            detail.update(self._render_pretty_detail(frame_id=frame_id, event_index=event_index))
-            return
-
-        event_kind_counts: dict[str, int] = {}
-        for event_index in frame.event_indices:
-            name = next(iter(self.trace_index.events[event_index]))
-            event_kind_counts[name] = event_kind_counts.get(name, 0) + 1
-        counts_text = ", ".join(f"{name}={count}" for name, count in sorted(event_kind_counts.items()))
-        lines = [
-            f"frame {frame.frame_id}: {frame.name}",
-            f"depth: {frame.depth}",
-            f"parent: {frame.parent_id}",
-            f"children: {len(frame.child_ids)}",
-            f"event count: {len(frame.event_indices)}",
-            f"gas delta: {frame.gas_delta}",
-            f"event kinds: {counts_text or '<none>'}",
-            "",
-            "open event:",
-            json.dumps(frame.open_event, ensure_ascii=True, indent=2) if frame.open_event else "<none>",
-        ]
-
-        if selected_event is not None:
-            lines.extend(
-                [
-                    "",
-                    f"selected event #{event_index}:",
-                    json.dumps(selected_event, ensure_ascii=True, indent=2),
-                ]
-            )
-
-        detail.update("\n".join(lines))
-
-    def _render_pretty_detail(self, *, frame_id: int, event_index: int | None) -> str:
-        assert self.trace_index is not None
-        frame = self.trace_index.frames[frame_id]
-        content_width = self._detail_content_width()
-        blocks = [
-            self._render_box_block(
-                "Frame Object",
-                self._render_frame_summary_lines(frame, content_width),
-                width=content_width,
-            ),
-            self._render_box_block(
-                "Input",
-                self._render_sequence_lines(frame.inputs, width=content_width),
-                width=content_width,
-            ),
-            self._render_box_block(
-                "Output",
-                self._render_sequence_lines(frame.outputs, width=content_width),
-                width=content_width,
-            ),
-        ]
-
-        event = None
-        if event_index is not None and 0 <= event_index < len(self.trace_index.events):
-            event = self.trace_index.events[event_index]
-            blocks.append(
-                self._render_box_block(
-                    "Selected Event",
-                    self._render_mapping_lines(event, width=content_width),
-                    width=content_width,
+            if frame_id is None:
+                detail.update("No frame selected")
+            else:
+                detail.update(
+                    self.renderer.render_pretty_detail(
+                        frame_id=frame_id,
+                        event_index=event_index,
+                        width=self._detail_content_width(),
+                    )
                 )
-            )
-
-        return "\n\n".join("\n".join(block) for block in blocks)
+            return
+        detail.update(self.renderer.render_raw_detail(frame_id=frame_id, event_index=event_index))
 
     def _update_summary(self) -> None:
         assert self.trace_index is not None
@@ -773,6 +712,7 @@ class TraceTUI(App[None]):
     def _refresh_top_pane(self) -> None:
         if self.trace_index is None:
             return
+        assert self.renderer is not None
         bytecode_content = self._query_optional("#top-bytecode-content", Static)
         source_content = self._query_optional("#top-source-content", Static)
         if self.selected_frame_id is None:
@@ -790,12 +730,12 @@ class TraceTUI(App[None]):
             event = self.trace_index.events[self.selected_event_index]
 
         if self.top_view_mode == "source":
-            lines = self._render_source_lines(frame, self.selected_event_index, event)
+            lines = self.renderer.render_source_lines(frame, self.selected_event_index, event)
             if source_content is not None:
                 source_content.update("\n".join(lines) if lines else "No source mapping available")
             return
 
-        lines = self._render_bytecode_lines(frame, self.selected_event_index, event)
+        lines = self.renderer.render_bytecode_lines(frame, self.selected_event_index, event, width=self._top_code_content_width())
         if bytecode_content is not None:
             bytecode_content.update("\n".join(lines) if lines else "No bytecode mapping available")
 
@@ -820,70 +760,9 @@ class TraceTUI(App[None]):
         except NoMatches:
             return None
 
-    def _render_source_lines(self, frame, event_index: int | None, event: dict | None) -> list[str]:
-        snippet = self._resolve_source_snippet(frame, event_index, event)
-        if snippet is None:
-            return []
-
-        lines = [str(snippet.path)]
-        if snippet.highlighted_line is not None:
-            lines.append(f"highlighted_line: {snippet.highlighted_line}")
-        lines.append("")
-        lines.extend(snippet.lines)
-        return lines
-
-    def _resolve_source_snippet(self, frame, event_index: int | None, event: dict | None) -> RenderedSourceSnippet | None:
-        if event is not None:
-            snippet = self.debug_info.snippet_for_event(frame, event)
-            if snippet is not None:
-                return snippet
-        if event_index is not None and self.trace_index is not None:
-            instruction_event = self._previous_instruction_event(frame, event_index)
-            if instruction_event is not None:
-                snippet = self.debug_info.snippet_for_event(frame, instruction_event)
-                if snippet is not None:
-                    return snippet
-        return self.debug_info.snippet_for_frame(frame)
-
-    def _render_bytecode_lines(self, frame, event_index: int | None, event: dict | None) -> list[str]:
-        snippet = self._resolve_bytecode_snippet(frame, event_index, event)
-        if snippet is None:
-            return []
-
-        width = self._top_code_content_width()
-        lines = [str(snippet.path)]
-        if snippet.highlighted_line is not None:
-            lines.append(f"highlighted_line: {snippet.highlighted_line}")
-        lines.append("")
-        for line in snippet.lines:
-            lines.extend(self._wrap_line(line, width))
-        return lines
-
-    def _resolve_bytecode_snippet(self, frame, event_index: int | None, event: dict | None) -> RenderedSourceSnippet | None:
-        if event is not None:
-            snippet = self.bytecode_info.snippet_for_event(frame, event)
-            if snippet is not None:
-                return snippet
-        if event_index is not None and self.trace_index is not None:
-            instruction_event = self._previous_instruction_event(frame, event_index)
-            if instruction_event is not None:
-                snippet = self.bytecode_info.snippet_for_event(frame, instruction_event)
-                if snippet is not None:
-                    return snippet
-        return self.bytecode_info.snippet_for_frame(frame)
-
-    def _previous_instruction_event(self, frame, event_index: int) -> dict | None:
-        assert self.trace_index is not None
-        for current_index in reversed(frame.event_indices):
-            if current_index > event_index:
-                continue
-            event = self.trace_index.events[current_index]
-            if next(iter(event)) == "Instruction":
-                return event
-        return None
-
     def _move_debug_cursor(self, offset: int) -> None:
         assert self.trace_index is not None
+        assert self.navigator is not None
         if not self.event_panel_visible or not self.trace_index.ordered_event_indices:
             return
         target = self.debug_cursor + offset
@@ -908,19 +787,24 @@ class TraceTUI(App[None]):
 
     def _activate_global_event_index(self, cursor: int) -> None:
         assert self.trace_index is not None
+        assert self.navigator is not None
         if cursor < 0 or cursor >= len(self.trace_index.ordered_event_indices):
             return
         self.debug_cursor = cursor
-        event_index = self.trace_index.ordered_event_indices[cursor]
-        frame_id = self.trace_index.event_frame_ids[event_index]
+        event_index = self.navigator.event_for_cursor(cursor)
+        frame_id = self.navigator.frame_for_event(event_index)
+        if event_index is None or frame_id is None:
+            return
         self.select_frame(frame_id, populate_events=True, preferred_event_index=event_index)
         self._update_debug_buttons()
         if self.top_view_mode == "events":
             self.query_one("#event-table", DataTable).focus()
 
     def _set_selected_event(self, event_index: int | None, *, sync_table: bool = True) -> None:
-        if self.trace_index is not None and event_index is not None:
-            self.debug_cursor = self.trace_index.event_positions.get(event_index, self.debug_cursor)
+        if self.navigator is not None and event_index is not None:
+            cursor = self.navigator.cursor_for_event(event_index)
+            if cursor is not None:
+                self.debug_cursor = cursor
         self.selected_event_index = event_index
         if sync_table:
             self._sync_table_selection(event_index)
@@ -951,62 +835,23 @@ class TraceTUI(App[None]):
 
     def _debug_targets(self) -> dict[str, int | None]:
         assert self.trace_index is not None
+        assert self.navigator is not None
         ordered = self.trace_index.ordered_event_indices
         if not self.event_panel_visible or not ordered:
             return {"back": None, "step_into": None, "step_over": None, "step_out": None, "next": None}
-        cursor = max(0, min(self.debug_cursor, len(ordered) - 1))
-        event_index = ordered[cursor]
-        frame_id = self.trace_index.event_frame_ids[event_index]
-        frame = self.trace_index.frames[frame_id]
-        event = self.trace_index.events[event_index]
-        current_position = frame.event_indices.index(event_index)
-
+        current_event = self.navigator.event_for_cursor(max(0, min(self.debug_cursor, len(ordered) - 1)))
+        targets = self.navigator.targets_for_event(current_event)
         return {
-            "back": cursor - 1 if cursor > 0 else None,
-            "next": cursor + 1 if cursor + 1 < len(ordered) else None,
-            "step_into": self._find_step_into_target(cursor, event),
-            "step_over": self._find_step_over_target(cursor, frame, current_position),
-            "step_out": self._find_step_out_target(cursor, frame),
+            "back": targets.back,
+            "next": targets.next,
+            "step_into": targets.step_into,
+            "step_over": targets.step_over,
+            "step_out": targets.step_out,
         }
 
-    def _find_step_into_target(self, cursor: int, event: dict) -> int | None:
-        assert self.trace_index is not None
-        ordered = self.trace_index.ordered_event_indices
-        if next(iter(event)) != "Instruction":
-            return cursor + 1 if cursor + 1 < len(ordered) else None
-        next_cursor = cursor + 1
-        if next_cursor >= len(ordered):
-            return None
-        current_frame_id = self.trace_index.event_frame_ids[ordered[cursor]]
-        next_event_index = ordered[next_cursor]
-        next_frame_id = self.trace_index.event_frame_ids[next_event_index]
-        if next_frame_id != current_frame_id:
-            return next_cursor
-        return next_cursor
-
-    def _find_step_over_target(self, cursor: int, frame, current_position: int) -> int | None:
-        assert self.trace_index is not None
-        if current_position + 1 >= len(frame.event_indices):
-            return self._find_step_out_target(cursor, frame)
-        next_event_index = frame.event_indices[current_position + 1]
-        return self.trace_index.event_positions.get(next_event_index)
-
-    def _find_step_out_target(self, cursor: int, frame) -> int | None:
-        assert self.trace_index is not None
-        ordered = self.trace_index.ordered_event_indices
-        parent_id = frame.parent_id
-        if parent_id is None:
-            return cursor + 1 if cursor + 1 < len(ordered) else None
-        for next_cursor in range(cursor + 1, len(ordered)):
-            event_index = ordered[next_cursor]
-            if self.trace_index.event_frame_ids[event_index] == parent_id:
-                return next_cursor
-        return None
-
     def _first_frame_event(self, frame_id: int) -> int | None:
-        assert self.trace_index is not None
-        frame = self.trace_index.frames[frame_id]
-        return frame.event_indices[0] if frame.event_indices else None
+        assert self.navigator is not None
+        return self.navigator.first_frame_event(frame_id)
 
     def _resolve_frame_event_selection(self, frame_id: int, preferred_event_index: int | None) -> int | None:
         candidates = [preferred_event_index, self.selected_event_index]
@@ -1023,225 +868,6 @@ class TraceTUI(App[None]):
             if (candidate / "build").exists():
                 return candidate
         return Path.cwd().resolve()
-
-    def _render_frame_summary_lines(self, frame, width: int) -> list[str]:
-        rows = [
-            ("frame_path", frame_display_path(frame)),
-            ("function_name", frame.function),
-            ("frame_id", str(frame.frame_id)),
-            ("depth", str(frame.depth)),
-            ("parent", str(frame.parent_id)),
-            ("children", str(len(frame.child_ids))),
-            ("event_count", str(len(frame.event_indices))),
-            ("gas_delta", str(frame.gas_delta)),
-        ]
-        lines: list[str] = []
-        for label, value in rows:
-            lines.extend(self._wrap_key_value(label, value, width))
-        return lines
-
-    def _render_box_block(
-        self,
-        title: str,
-        body_lines: list[str],
-        *,
-        width: int,
-        sections: list[tuple[str, list[str]]] | None = None,
-    ) -> list[str]:
-        output = [self._box_top(title, width)]
-        for line in body_lines or ["<none>"]:
-            output.append(self._box_line(line, width))
-
-        for section_title, section_lines in sections or []:
-            output.append(self._box_divider(section_title, width))
-            for line in section_lines or ["<none>"]:
-                output.append(self._box_line(line, width))
-
-        output.append(self._box_bottom(width))
-        return output
-
-    def _render_sequence_lines(self, values, *, width: int) -> list[str]:
-        if not values:
-            return ["<none>"]
-        if len(values) == 1:
-            return self._render_pretty_value(values[0], width=width)
-
-        lines: list[str] = []
-        child_width = max(24, width - 2)
-        for index, value in enumerate(values):
-            lines.append(f"[{index}]")
-            lines.extend(self._indent_lines(self._render_pretty_value(value, width=child_width), 2))
-            if index != len(values) - 1:
-                lines.append("")
-        return lines
-
-    def _render_pretty_value(self, value, *, width: int) -> list[str]:
-        normalized = self._unwrap_runtime_value(value)
-        struct_value = self._extract_struct_value(normalized)
-        if struct_value is not None:
-            return self._render_struct_box(struct_value, width=width)
-        if self._is_typed_value(normalized):
-            return self._wrap_key_value(str(normalized.get("type", "value")), self._format_scalar(normalized.get("value")), width)
-        if isinstance(normalized, dict):
-            return self._render_mapping_lines(normalized, width=width)
-        if isinstance(normalized, list):
-            return self._render_sequence_lines(normalized, width=width)
-        return self._wrap_line(self._format_scalar(normalized), width)
-
-    def _render_mapping_lines(self, mapping: dict, *, width: int) -> list[str]:
-        if not mapping:
-            return ["{}"]
-
-        lines: list[str] = []
-        for index, (name, value) in enumerate(mapping.items()):
-            lines.extend(self._render_named_value(str(name), value, width=width))
-            if index != len(mapping) - 1:
-                lines.append("")
-        return lines
-
-    def _render_named_value(self, name: str, value, *, width: int) -> list[str]:
-        normalized = self._unwrap_runtime_value(value)
-        struct_value = self._extract_struct_value(normalized)
-        if struct_value is not None:
-            lines = self._wrap_line(f"{name}:", width)
-            lines.extend(self._indent_lines(self._render_struct_box(struct_value, width=self._nested_box_width(width)), 2))
-            return lines
-
-        if self._is_typed_value(normalized):
-            return self._wrap_key_value(name, self._format_typed_value(normalized), width)
-
-        if isinstance(normalized, dict):
-            lines = self._wrap_line(f"{name}:", width)
-            lines.extend(self._indent_lines(self._render_mapping_lines(normalized, width=max(18, width - 2)), 2))
-            return lines
-
-        if isinstance(normalized, list):
-            if self._list_is_scalar(normalized):
-                return self._wrap_key_value(name, self._format_scalar(normalized), width)
-            lines = self._wrap_line(f"{name}:", width)
-            lines.extend(self._indent_lines(self._render_sequence_lines(normalized, width=max(18, width - 2)), 2))
-            return lines
-
-        return self._wrap_key_value(name, self._format_scalar(normalized), width)
-
-    def _render_struct_box(self, struct_value: dict, *, width: int) -> list[str]:
-        type_lines = self._wrap_line(self._format_struct_type(struct_value.get("type_")), width)
-        field_lines = self._render_struct_fields(struct_value.get("fields", []), width=width)
-        return self._render_box_block("type", type_lines, width=width, sections=[("fields", field_lines)])
-
-    def _render_struct_fields(self, fields, *, width: int) -> list[str]:
-        if not fields:
-            return ["<none>"]
-
-        lines: list[str] = []
-        for index, field in enumerate(fields):
-            if not isinstance(field, (list, tuple)) or len(field) != 2:
-                lines.extend(self._wrap_line(self._format_scalar(field), width))
-            else:
-                field_name, field_value = field
-                lines.extend(self._render_named_value(str(field_name), field_value, width=width))
-            if index != len(fields) - 1:
-                lines.append("")
-        return lines
-
-    def _unwrap_runtime_value(self, value):
-        current = value
-        while isinstance(current, dict) and set(current) == {"RuntimeValue"}:
-            runtime_value = current.get("RuntimeValue")
-            if not isinstance(runtime_value, dict) or "value" not in runtime_value:
-                break
-            current = runtime_value["value"]
-        return current
-
-    def _extract_struct_value(self, value) -> dict | None:
-        if isinstance(value, dict) and value.get("type") == "Struct" and isinstance(value.get("value"), dict):
-            return value["value"]
-        if isinstance(value, dict) and "type_" in value and "fields" in value:
-            return value
-        return None
-
-    def _is_typed_value(self, value) -> bool:
-        return isinstance(value, dict) and "type" in value and "value" in value and value.get("type") != "Struct"
-
-    def _format_typed_value(self, value: dict) -> str:
-        return f"{value.get('type', 'value')}: {self._format_scalar(value.get('value'))}"
-
-    def _format_struct_type(self, type_info) -> str:
-        target = type_info
-        if isinstance(target, dict) and isinstance(target.get("struct"), dict):
-            target = target["struct"]
-        if not isinstance(target, dict):
-            return self._format_scalar(target)
-
-        address = target.get("address", "<address>")
-        module = target.get("module", "<module>")
-        name = target.get("name", "<name>")
-        base = f"{address}::{module}::{name}"
-        type_args = target.get("type_args") or []
-        if not type_args:
-            return base
-
-        rendered_args = ", ".join(self._format_type_arg(arg) for arg in type_args)
-        return f"{base}<{rendered_args}>"
-
-    def _format_type_arg(self, value) -> str:
-        if isinstance(value, str):
-            return value
-        if isinstance(value, dict):
-            if "struct" in value:
-                return self._format_struct_type(value["struct"])
-            if "type_" in value:
-                return self._format_type_arg(value["type_"])
-            if "reference" in value:
-                return f"&{self._format_type_arg(value['reference'])}"
-        return self._format_scalar(value)
-
-    def _format_scalar(self, value) -> str:
-        if isinstance(value, str):
-            return value
-        return json.dumps(value, ensure_ascii=True)
-
-    def _wrap_key_value(self, key: str, value: str, width: int) -> list[str]:
-        prefix = f"{key}: "
-        available_width = max(8, width - len(prefix))
-        wrapped = self._wrap_line(value, available_width)
-        return [prefix + wrapped[0], *[(" " * len(prefix)) + line for line in wrapped[1:]]]
-
-    def _indent_lines(self, lines: list[str], spaces: int) -> list[str]:
-        prefix = " " * spaces
-        return [prefix + line if line else "" for line in lines]
-
-    def _nested_box_width(self, width: int) -> int:
-        return max(24, width - 6)
-
-    def _list_is_scalar(self, values: list) -> bool:
-        return all(not isinstance(value, (dict, list, tuple)) for value in values)
-
-    def _wrap_line(self, line: str, width: int) -> list[str]:
-        if not line:
-            return [""]
-        return textwrap.wrap(
-            line,
-            width=width,
-            replace_whitespace=False,
-            drop_whitespace=False,
-            break_long_words=True,
-            break_on_hyphens=False,
-        ) or [line]
-
-    def _box_top(self, title: str, width: int) -> str:
-        fill = max(0, width - len(title) - 2)
-        return f"╭─ {title} " + ("─" * fill) + "╮"
-
-    def _box_divider(self, title: str, width: int) -> str:
-        fill = max(0, width - len(title) - 2)
-        return f"├─ {title} " + ("─" * fill) + "┤"
-
-    def _box_line(self, line: str, width: int) -> str:
-        return f"│ {line.ljust(width)} │"
-
-    def _box_bottom(self, width: int) -> str:
-        return "╰" + ("─" * (width + 2)) + "╯"
 
 
 def run_tui(trace: str, traces_dir: Path) -> int:

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>trace-debugger web</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='trace_debugger.css') }}">
+  </head>
+  <body>
+    <div class="app-shell" data-initial-trace="{{ initial_trace or '' }}">
+      <header class="topbar">
+        <div class="topbar__brand">
+          <strong>trace-debugger</strong>
+          <span id="trace-summary-text">Loading...</span>
+        </div>
+        <div class="topbar__controls">
+          <label class="trace-select">
+            <span>Trace</span>
+            <select id="trace-selector">
+              {% for trace_name in trace_files %}
+              <option value="{{ trace_name }}" {% if trace_name == initial_trace %}selected{% endif %}>{{ trace_name }}</option>
+              {% endfor %}
+            </select>
+          </label>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <section class="pane pane--tree">
+          <div class="pane__title">左栏栈帧树</div>
+          <div id="frame-tree" class="tree"></div>
+        </section>
+
+        <section class="pane pane--main">
+          <div class="pane__row">
+            <div class="toolbar">
+              <button id="nav-back" class="tool-btn">Back</button>
+              <button id="nav-step-into" class="tool-btn">Step Into</button>
+              <button id="nav-step-over" class="tool-btn">Step Over</button>
+              <button id="nav-step-out" class="tool-btn">Step Out</button>
+              <button id="nav-next" class="tool-btn">Next</button>
+            </div>
+            <div class="toolbar">
+              <button id="top-view-events" class="tool-btn is-active">Events</button>
+              <button id="top-view-bytecode" class="tool-btn">Bytecode</button>
+              <button id="top-view-source" class="tool-btn">Source</button>
+            </div>
+          </div>
+
+          <div class="split split--vertical">
+            <section class="pane pane--top">
+              <div id="events-panel" class="stack">
+                <label class="searchbox">
+                  <span>顶部搜索框</span>
+                  <input id="event-search" type="search" placeholder="Filter current frame events by kind/opcode/effect/text">
+                </label>
+                <div class="table-wrap">
+                  <table class="event-table">
+                    <thead>
+                      <tr><th>idx</th><th>kind</th><th>summary</th></tr>
+                    </thead>
+                    <tbody id="event-table-body"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div id="bytecode-panel" class="code-panel is-hidden">
+                <pre id="bytecode-content"></pre>
+              </div>
+
+              <div id="source-panel" class="code-panel is-hidden">
+                <pre id="source-content"></pre>
+              </div>
+            </section>
+
+            <section class="pane pane--detail">
+              <div class="pane__row">
+                <div class="pane__title">右下详情栏</div>
+                <div class="toolbar">
+                  <button id="detail-raw" class="tool-btn is-active">Raw</button>
+                  <button id="detail-pretty" class="tool-btn">Pretty</button>
+                </div>
+              </div>
+              <pre id="detail-content" class="detail-content"></pre>
+            </section>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script>
+      window.TRACE_DEBUGGER_BOOTSTRAP = {
+        initialTrace: {{ (initial_trace or '')|tojson }}
+      };
+    </script>
+    <script src="{{ url_for('static', filename='trace_debugger.js') }}"></script>
+  </body>
+</html>

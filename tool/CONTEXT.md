@@ -79,6 +79,7 @@ Design preference:
   - `tail`
   - `find`
   - `tui`
+  - `web`
 - Parsing is streaming and line-oriented
 - Supported input formats:
   - `.json`
@@ -87,6 +88,7 @@ Design preference:
   - `.ndjson.zst`
 - `.zst` decompression uses system `zstd -dc`
 - TUI built with `Textual`
+- Web UI built with `Flask`
 
 ## TUI Design
 
@@ -148,6 +150,32 @@ Current `Pretty` detail rendering:
   - function and instruction mapping use the same `binary_member_index` and `pc -> code_map` pattern
   - `Bytecode` and `Source` now use separate scroll containers, so switching views preserves each view's own scroll position
 
+## Web UI Design
+
+- Flask app lives in `tool/src/trace_debugger/web.py`
+- static assets:
+  - `tool/src/trace_debugger/templates/trace_debugger.html`
+  - `tool/src/trace_debugger/static/trace_debugger.css`
+  - `tool/src/trace_debugger/static/trace_debugger.js`
+- shared logic extracted from TUI:
+  - `tool/src/trace_debugger/rendering.py` for raw/pretty/source/bytecode rendering
+  - `tool/src/trace_debugger/navigation.py` for debug step navigation
+- Web UI currently mirrors the same conceptual layout:
+  - left: frame tree
+  - top-right: `Events` / `Bytecode` / `Source`
+  - bottom-right: `Raw` / `Pretty`
+  - debug toolbar: `Back` / `Next` / `Step Into` / `Step Over` / `Step Out`
+- Web top pane behavior:
+  - frame payloads now always include both `bytecodeContent` and `sourceContent`
+  - switching `Events` / `Bytecode` / `Source` is now a front-end display switch
+  - `Bytecode` and `Source` keep separate DOM containers and separate scroll positions
+  - the page shell is viewport-locked so the top code panes scroll internally instead of stretching the whole page
+- API endpoints:
+  - `/api/traces`
+  - `/api/trace/<trace>/bootstrap`
+  - `/api/trace/<trace>/frame/<frame_id>`
+  - `/api/trace/<trace>/navigate`
+
 ## Validation Performed
 
 Commands run successfully against the real sample trace:
@@ -183,11 +211,26 @@ TUI-specific test coverage:
 - step out returns to the parent frame
 - keyboard shortcuts drive the same debug navigation actions
 
+Web-specific test coverage:
+
+- bootstrap API returns frame tree, summary, selected frame, and selected event
+- frame API returns events and detail payload
+- frame API keeps `bytecodeContent` and `sourceContent` populated across top-view modes
+- navigation API moves across frame boundaries
+- index page renders the web shell
+
 ## Fixes Applied During Validation
 
 - Accept early-terminated `zstd` pipe exit `-13` when a consumer intentionally stops reading early, such as `find --limit 3`
 - Correct `OpenFrame` gas extraction to read from the event body instead of the nested `frame` payload
 - Improve nested write-location formatting for summary output
+- Web UI fix on 2026-06-23:
+  - `Bytecode` / `Source` used to refetch frame payloads on every top-view switch
+  - the backend only populated one top-view payload at a time, so the other code pane got cleared and lost its scroll state
+  - fix was:
+    - always compute both `bytecodeContent` and `sourceContent` in `web.py`
+    - make top-view switching in `trace_debugger.js` local unless switching back to `Events`
+    - constrain the Web layout to the viewport in CSS so code panes scroll internally
 
 ## Remaining Work
 

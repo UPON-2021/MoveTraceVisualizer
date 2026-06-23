@@ -1,0 +1,269 @@
+:root {
+  color-scheme: dark;
+  --bg: #101418;
+  --panel: #171d24;
+  --panel-2: #0f141a;
+  --line: #29323c;
+  --text: #e7edf4;
+  --muted: #90a0b3;
+  --accent: #62a7ff;
+  --accent-2: #284f82;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.4 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  overflow: hidden;
+}
+
+body {
+  height: 100vh;
+}
+
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-2);
+}
+
+.topbar__brand,
+.topbar__controls,
+.pane__row,
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.topbar__brand {
+  flex-wrap: wrap;
+}
+
+.trace-select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+
+select,
+input,
+button {
+  font: inherit;
+}
+
+select,
+input {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+  gap: 12px;
+  flex: 1;
+  padding: 12px;
+  min-height: 0;
+}
+
+.pane {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 6px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.pane--tree,
+.pane--main,
+.pane--top,
+.pane--detail,
+.tree,
+.table-wrap,
+.code-panel,
+.code-panel pre,
+.detail-content,
+.stack {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.pane--tree,
+.pane--main,
+.pane--top,
+.pane--detail {
+  padding: 12px;
+}
+
+.pane--top {
+  overflow: hidden;
+}
+
+.pane__title {
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+
+.pane__row {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.split {
+  display: grid;
+  min-height: 0;
+  flex: 1;
+}
+
+.split--vertical {
+  grid-template-rows: minmax(280px, 1fr) minmax(220px, 0.85fr);
+  gap: 12px;
+}
+
+.tool-btn {
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 7px 10px;
+  cursor: pointer;
+}
+
+.tool-btn:hover {
+  border-color: var(--accent);
+}
+
+.tool-btn.is-active {
+  background: var(--accent-2);
+  border-color: var(--accent);
+}
+
+.tool-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.searchbox {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--muted);
+  margin-bottom: 10px;
+}
+
+.table-wrap,
+.tree,
+.code-panel,
+.detail-content {
+  overflow: auto;
+  min-height: 0;
+}
+
+.stack {
+  flex: 1;
+  min-height: 0;
+}
+
+.table-wrap,
+.code-panel,
+.detail-content {
+  flex: 1;
+}
+
+.code-panel pre {
+  margin: 0;
+  min-height: 100%;
+}
+
+.event-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.event-table th,
+.event-table td {
+  border-bottom: 1px solid var(--line);
+  padding: 8px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.event-table tbody tr {
+  cursor: pointer;
+}
+
+.event-table tbody tr:hover,
+.event-table tbody tr.is-selected {
+  background: rgba(98, 167, 255, 0.12);
+}
+
+.tree-node {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  padding: 6px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.tree-node:hover,
+.tree-node.is-selected {
+  background: rgba(98, 167, 255, 0.12);
+}
+
+.tree-children {
+  margin-left: 14px;
+  border-left: 1px dashed rgba(144, 160, 179, 0.25);
+  padding-left: 8px;
+}
+
+.code-panel,
+.detail-content {
+  background: #0d1217;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 12px;
+  white-space: pre;
+}
+
+.is-hidden {
+  display: none;
+}
+
+@media (max-width: 1100px) {
+  .workspace {
+    grid-template-columns: 1fr;
+  }
+
+  .split--vertical {
+    grid-template-rows: minmax(260px, 1fr) minmax(240px, 0.9fr);
+  }
+}

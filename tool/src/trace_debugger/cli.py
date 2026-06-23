@@ -8,6 +8,7 @@ from trace_debugger.analyzer import summarize_trace
 from trace_debugger.parser import event_body, event_kind, iter_trace_events
 from trace_debugger.paths import list_all_traces, resolve_trace_path, resolve_trace_paths
 from trace_debugger.tui import run_tui
+from trace_debugger.web import run_web
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -46,6 +47,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     tui_parser = subparsers.add_parser("tui", help="Open the interactive trace browser")
     tui_parser.add_argument("trace", help="Trace file name or path")
+
+    web_parser = subparsers.add_parser("web", help="Open the web UI trace browser")
+    web_parser.add_argument("trace", nargs="?", help="Trace file name or path")
+    web_parser.add_argument("--host", default="127.0.0.1", help="Host to bind the Flask server")
+    web_parser.add_argument("--port", type=int, default=5000, help="Port to bind the Flask server")
 
     return parser
 
@@ -98,6 +104,9 @@ def main() -> int:
 
     if args.command == "tui":
         return run_tui(args.trace, args.traces_dir)
+
+    if args.command == "web":
+        return run_web(args.trace, args.traces_dir, host=args.host, port=args.port)
 
     raise SystemExit(f"unknown command: {args.command}")
 
@@ -172,4 +181,3 @@ def matches_event(
             return False
 
     return True
-

@@ -37,8 +37,9 @@ class FunctionDebugInfo:
 
 
 class DebugInfoIndex:
-    def __init__(self, project_root: Path) -> None:
+    def __init__(self, project_root: Path, *, artifact_dir: str = "debug_info") -> None:
         self.project_root = project_root
+        self.artifact_dir = artifact_dir
         self._function_cache: dict[tuple[str, str, int], FunctionDebugInfo | None] = {}
         self._module_path_cache: dict[tuple[str, str], Path | None] = {}
         self._text_cache: dict[Path, str] = {}
@@ -157,7 +158,7 @@ class DebugInfoIndex:
             return self._module_path_cache[key]
 
         build_root = self.project_root / "build"
-        matches = sorted(build_root.glob(f"*/debug_info/**/{module}.json"))
+        matches = sorted(build_root.glob(f"*/{self.artifact_dir}/**/{module}.json"))
         selected: Path | None = None
         for path in matches:
             try:

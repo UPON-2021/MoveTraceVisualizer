@@ -134,6 +134,31 @@ class TraceTUI(App[None]):
         border: solid $panel;
     }
 
+    #top-pane-toolbar {
+        height: 3;
+        margin: 0 0 1 0;
+    }
+
+    #top-view-events,
+    #top-view-bytecode,
+    #top-view-source {
+        width: 14;
+        margin: 0 1 0 0;
+    }
+
+    #top-events-pane,
+    #top-code-pane {
+        height: 1fr;
+    }
+
+    #top-code-pane {
+        border: solid $panel;
+    }
+
+    #top-code-content {
+        width: 100%;
+    }
+
     #detail-pane {
         height: 16;
         border: solid $panel;
@@ -180,6 +205,7 @@ class TraceTUI(App[None]):
     selected_event_index: reactive[int | None] = reactive(None)
     event_panel_visible: reactive[bool] = reactive(False)
     detail_view_mode: reactive[str] = reactive("raw")
+    top_view_mode: reactive[str] = reactive("events")
 
     def __init__(self, trace_path: Path, *, project_root: Path | None = None) -> None:
         super().__init__()
@@ -188,7 +214,8 @@ class TraceTUI(App[None]):
         self.current_event_rows: list[int] = []
         self.split_left_width = 34
         self.project_root = project_root.resolve() if project_root is not None else self._guess_project_root(trace_path)
-        self.debug_info = DebugInfoIndex(self.project_root)
+        self.debug_info = DebugInfoIndex(self.project_root, artifact_dir="debug_info")
+        self.bytecode_info = DebugInfoIndex(self.project_root, artifact_dir="disassembly")
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -204,11 +231,18 @@ class TraceTUI(App[None]):
                     yield PaneResizeHandle(id="split-resize-handle")
                     with Vertical(id="split-right-pane"):
                         yield Button("Hide Events", id="close-events", compact=True)
-                        yield Input(
-                            placeholder="Filter current frame events by kind/opcode/effect/text",
-                            id="search",
-                        )
-                        yield DataTable(id="event-table", zebra_stripes=True, cursor_type="row")
+                        with Horizontal(id="top-pane-toolbar"):
+                            yield Button("Events", id="top-view-events", compact=True)
+                            yield Button("Bytecode", id="top-view-bytecode", compact=True)
+                            yield Button("Source", id="top-view-source", compact=True)
+                        with Vertical(id="top-events-pane"):
+                            yield Input(
+                                placeholder="Filter current frame events by kind/opcode/effect/text",
+                                id="search",
+                            )
+                            yield DataTable(id="event-table", zebra_stripes=True, cursor_type="row")
+                        with VerticalScroll(id="top-code-pane"):
+                            yield Static(id="top-code-content")
                         with VerticalScroll(id="detail-pane"):
                             with Horizontal(id="detail-toolbar"):
                                 yield Button("Raw", id="detail-raw-toggle", compact=True)
@@ -227,13 +261,15 @@ class TraceTUI(App[None]):
         self._populate_tree()
         self._update_summary()
         self._sync_view_mode()
+        self._sync_top_view_mode()
+        self._update_top_view_buttons()
         self._update_detail_toggle_buttons()
 
         if self.trace_index.root_frame_ids:
             self.select_frame(self.trace_index.root_frame_ids[0], populate_events=False)
 
     def action_focus_search(self) -> None:
-        if self.event_panel_visible:
+        if self.event_panel_visible and self.top_view_mode == "events":
             self.query_one("#search", Input).focus()
 
     def action_clear_search(self) -> None:
@@ -290,6 +326,21 @@ class TraceTUI(App[None]):
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "close-events":
             self.close_event_panel()
+        elif event.button.id == "top-view-events":
+            self.top_view_mode = "events"
+            self._update_top_view_buttons()
+            self._sync_top_view_mode()
+            self._refresh_top_pane()
+        elif event.button.id == "top-view-bytecode":
+            self.top_view_mode = "bytecode"
+            self._update_top_view_buttons()
+            self._sync_top_view_mode()
+            self._refresh_top_pane()
+        elif event.button.id == "top-view-source":
+            self.top_view_mode = "source"
+            self._update_top_view_buttons()
+            self._sync_top_view_mode()
+            self._refresh_top_pane()
         elif event.button.id == "detail-raw-toggle":
             self.detail_view_mode = "raw"
             self._update_detail_toggle_buttons()
@@ -309,10 +360,12 @@ class TraceTUI(App[None]):
         self._apply_split_width(event.screen_x)
 
     def on_resize(self, event: events.Resize) -> None:
+        self._refresh_top_pane()
         self._refresh_detail_view()
 
     def select_frame(self, frame_id: int, *, populate_events: bool) -> None:
         self.selected_frame_id = frame_id
+        self._refresh_top_pane()
         self._show_frame_detail(frame_id)
         if populate_events:
             search_value = self.query_one("#search", Input).value
@@ -322,7 +375,8 @@ class TraceTUI(App[None]):
         self.event_panel_visible = True
         self._sync_view_mode()
         self.select_frame(frame_id, populate_events=True)
-        self.query_one("#event-table", DataTable).focus()
+        if self.top_view_mode == "events":
+            self.query_one("#event-table", DataTable).focus()
 
     def close_event_panel(self) -> None:
         self.event_panel_visible = False
@@ -424,11 +478,6 @@ class TraceTUI(App[None]):
             json.dumps(frame.open_event, ensure_ascii=True, indent=2) if frame.open_event else "<none>",
         ]
 
-        source_lines = self._render_source_lines(frame, event_index, selected_event)
-        if source_lines:
-            lines.extend(["", "source:"])
-            lines.extend(source_lines)
-
         if selected_event is not None:
             lines.extend(
                 [
@@ -473,10 +522,6 @@ class TraceTUI(App[None]):
                 )
             )
 
-        source_lines = self._render_source_lines(frame, event_index, event)
-        if source_lines:
-            blocks.append(self._render_box_block("Source", source_lines, width=content_width))
-
         return "\n\n".join("\n".join(block) for block in blocks)
 
     def _update_summary(self) -> None:
@@ -499,11 +544,25 @@ class TraceTUI(App[None]):
         split_page.display = self.event_panel_visible
         self._set_split_left_width(self.split_left_width)
 
+    def _sync_top_view_mode(self) -> None:
+        events_pane = self.query_one("#top-events-pane", Vertical)
+        code_pane = self.query_one("#top-code-pane", VerticalScroll)
+        events_pane.display = self.top_view_mode == "events"
+        code_pane.display = self.top_view_mode != "events"
+
     def _update_detail_toggle_buttons(self) -> None:
         raw_button = self.query_one("#detail-raw-toggle", Button)
         pretty_button = self.query_one("#detail-pretty-toggle", Button)
         raw_button.variant = "primary" if self.detail_view_mode == "raw" else "default"
         pretty_button.variant = "primary" if self.detail_view_mode == "pretty" else "default"
+
+    def _update_top_view_buttons(self) -> None:
+        events_button = self.query_one("#top-view-events", Button)
+        bytecode_button = self.query_one("#top-view-bytecode", Button)
+        source_button = self.query_one("#top-view-source", Button)
+        events_button.variant = "primary" if self.top_view_mode == "events" else "default"
+        bytecode_button.variant = "primary" if self.top_view_mode == "bytecode" else "default"
+        source_button.variant = "primary" if self.top_view_mode == "source" else "default"
 
     def _apply_split_width(self, screen_x: float) -> None:
         left_pane = self.query_one("#split-left-pane", Vertical)
@@ -521,6 +580,7 @@ class TraceTUI(App[None]):
         clamped = clamp(width, 28, max(40, page_width - 36))
         self.split_left_width = clamped
         left_pane.styles.width = clamped
+        self.call_after_refresh(self._refresh_top_pane)
         self.call_after_refresh(self._refresh_detail_view)
 
     def _refresh_detail_view(self) -> None:
@@ -528,12 +588,42 @@ class TraceTUI(App[None]):
             return
         self._render_detail_text(frame_id=self.selected_frame_id, event_index=self.selected_event_index)
 
+    def _refresh_top_pane(self) -> None:
+        if self.trace_index is None:
+            return
+        top_content = self.query_one("#top-code-content", Static)
+        if self.selected_frame_id is None:
+            top_content.update("No frame selected")
+            return
+        if self.top_view_mode == "events":
+            return
+
+        frame = self.trace_index.frames[self.selected_frame_id]
+        event = None
+        if self.selected_event_index is not None and 0 <= self.selected_event_index < len(self.trace_index.events):
+            event = self.trace_index.events[self.selected_event_index]
+
+        if self.top_view_mode == "source":
+            lines = self._render_source_lines(frame, self.selected_event_index, event)
+            top_content.update("\n".join(lines) if lines else "No source mapping available")
+            return
+
+        lines = self._render_bytecode_lines(frame, self.selected_event_index, event)
+        top_content.update("\n".join(lines) if lines else "No bytecode mapping available")
+
     def _detail_content_width(self) -> int:
         detail = self.query_one("#detail-content", Static)
         width = detail.region.width
         if width <= 0:
             width = detail.size.width
         return max(36, width - 4)
+
+    def _top_code_content_width(self) -> int:
+        content = self.query_one("#top-code-content", Static)
+        width = content.region.width
+        if width <= 0:
+            width = content.size.width
+        return max(36, width - 2)
 
     def _render_source_lines(self, frame, event_index: int | None, event: dict | None) -> list[str]:
         snippet = self._resolve_source_snippet(frame, event_index, event)
@@ -559,6 +649,33 @@ class TraceTUI(App[None]):
                 if snippet is not None:
                     return snippet
         return self.debug_info.snippet_for_frame(frame)
+
+    def _render_bytecode_lines(self, frame, event_index: int | None, event: dict | None) -> list[str]:
+        snippet = self._resolve_bytecode_snippet(frame, event_index, event)
+        if snippet is None:
+            return []
+
+        width = self._top_code_content_width()
+        lines = [str(snippet.path)]
+        if snippet.highlighted_line is not None:
+            lines.append(f"highlighted_line: {snippet.highlighted_line}")
+        lines.append("")
+        for line in snippet.lines:
+            lines.extend(self._wrap_line(line, width))
+        return lines
+
+    def _resolve_bytecode_snippet(self, frame, event_index: int | None, event: dict | None) -> RenderedSourceSnippet | None:
+        if event is not None:
+            snippet = self.bytecode_info.snippet_for_event(frame, event)
+            if snippet is not None:
+                return snippet
+        if event_index is not None and self.trace_index is not None:
+            instruction_event = self._previous_instruction_event(frame, event_index)
+            if instruction_event is not None:
+                snippet = self.bytecode_info.snippet_for_event(frame, instruction_event)
+                if snippet is not None:
+                    return snippet
+        return self.bytecode_info.snippet_for_frame(frame)
 
     def _previous_instruction_event(self, frame, event_index: int) -> dict | None:
         assert self.trace_index is not None

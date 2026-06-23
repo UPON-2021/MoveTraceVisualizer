@@ -91,7 +91,7 @@ Design preference:
 ## TUI Design
 
 - Left pane: `左栏栈帧树` from the reconstructed call graph
-- Top-right pane: `右上事件表` for the currently selected frame
+- Top-right pane: `右上代码区` for the currently selected frame
 - Bottom-right pane: `右下详情栏` for the selected frame / event
 - Search input filters only the current frame's event list
 - Mouse support is provided through Textual widgets:
@@ -101,9 +101,13 @@ Design preference:
 Current navigation / layout behavior:
 
 - default mode is tree-first: only `左栏栈帧树`
-- double-click a frame to open the split page with `右上事件表` and `右下详情栏`
+- double-click a frame to open the split page with `右上代码区` and `右下详情栏`
 - `Hide Events` collapses the split page
 - the divider between the frame tree and event/detail side is mouse-draggable
+- `右上代码区` supports:
+  - `Events`
+  - `Bytecode`
+  - `Source`
 - `右下详情栏` supports:
   - `Raw`
   - `Pretty`
@@ -118,13 +122,17 @@ Current `Pretty` detail rendering:
   - nested struct fields become nested boxes
 - target shape comes from real traces such as:
   - `RuntimeValue -> value -> type == "Struct" -> value.type_ + value.fields`
-- `Source` section uses build debug info:
+- `右上代码区/Source` uses build debug info:
   - module lookup comes from `build/*/debug_info/**/*.json`
   - frame lookup key is `OpenFrame.frame.binary_member_index`
   - function source span comes from `function_map[member_index].location`
   - highlighted function signature comes from `definition_location`
   - instruction highlight comes from `Instruction.pc -> function_map[].code_map[pc]`
   - non-instruction events fall back to the nearest prior instruction inside the same frame
+- `右上代码区/Bytecode` uses disassembly info:
+  - module lookup comes from `build/*/disassembly/**/*.json`
+  - rendered file usually points at `.mvb`
+  - function and instruction mapping use the same `binary_member_index` and `pc -> code_map` pattern
 
 ## Validation Performed
 

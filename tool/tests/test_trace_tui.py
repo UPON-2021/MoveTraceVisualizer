@@ -169,9 +169,11 @@ async def test_tui_double_click_opens_event_panel(tmp_path: Path) -> None:
 
         assert app.event_panel_visible is True
         assert app.selected_frame_id == 1
+        assert app.top_view_mode == "events"
         assert len(app.current_event_rows) == 2
         assert app.query_one("#tree-page", Vertical).display is False
         assert app.query_one("#split-page", Horizontal).display is True
+        assert app.query_one("#top-events-pane", Vertical).display is True
 
         detail = app.query_one("#detail-content")
         rendered = str(detail.visual)
@@ -340,15 +342,109 @@ async def test_tui_pretty_detail_shows_source_snippet(tmp_path: Path) -> None:
         await pilot.pause()
         await pilot.double_click("#frame-tree", offset=(3, 0))
         await pilot.pause()
-        await pilot.click("#detail-pretty-toggle")
+        await pilot.click("#top-view-source")
         await pilot.pause()
 
-        detail = app.query_one("#detail-content")
-        rendered = str(detail.visual)
-        assert "Source" in rendered
+        assert app.top_view_mode == "source"
+        assert app.query_one("#top-events-pane", Vertical).display is False
+        top_code = app.query_one("#top-code-content")
+        rendered = str(top_code.visual)
         assert str(source_path) in rendered
         assert "public fun helper" in rendered
         assert ">   3         7" in rendered
+
+        await pilot.click("#detail-pretty-toggle")
+        await pilot.pause()
+        detail = app.query_one("#detail-content")
+        detail_rendered = str(detail.visual)
+        assert "Source" not in detail_rendered
+
+
+@pytest.mark.asyncio
+async def test_tui_top_pane_can_switch_to_bytecode(tmp_path: Path) -> None:
+    project_root = tmp_path / "repo"
+    disassembly_dir = project_root / "build" / "sample_pkg" / "disassembly"
+    traces_dir = project_root / "traces"
+    disassembly_dir.mkdir(parents=True)
+    traces_dir.mkdir(parents=True)
+
+    bytecode_path = disassembly_dir / "sample.mvb"
+    bytecode_text = """module 0x0.sample {
+public fun helper(): u64 {
+B0:
+\t0: LdU64(7)
+\t1: Ret
+}
+}
+"""
+    bytecode_path.write_text(bytecode_text, encoding="utf-8")
+    function_start = bytecode_text.index("public fun helper")
+    function_end = bytecode_text.index("}\n}") + 2
+    definition_end = function_start + len("helper")
+    pc_start = bytecode_text.index("\t0: LdU64(7)")
+    pc_end = pc_start + len("\t0: LdU64(7)")
+    (disassembly_dir / "sample.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "from_file_path": str(bytecode_path),
+                "definition_location": {"file_hash": "x", "start": 0, "end": 0},
+                "module_name": ["0x0", "sample"],
+                "struct_map": {},
+                "enum_map": {},
+                "constant_map": {},
+                "function_map": {
+                    "3": {
+                        "location": {"file_hash": "x", "start": function_start, "end": function_end},
+                        "definition_location": {"file_hash": "x", "start": function_start, "end": definition_end},
+                        "type_parameters": [],
+                        "parameters": [],
+                        "returns": [],
+                        "locals": [],
+                        "nops": {},
+                        "labels": {"0": 0},
+                        "code_map": {"0": {"file_hash": "x", "start": pc_start, "end": pc_end}},
+                        "is_native": False,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    trace_path = traces_dir / "sample.json"
+    write_trace(
+        trace_path,
+        [
+            {"version": 3},
+            {
+                "OpenFrame": {
+                    "frame": {
+                        "frame_id": 0,
+                        "function_name": "helper",
+                        "module": {"name": "sample", "address": "0x0"},
+                        "binary_member_index": 3,
+                    },
+                    "gas_left": 100,
+                }
+            },
+            {"Instruction": {"instruction": "LD_U64", "pc": 0}},
+            {"CloseFrame": {"frame_id": 0, "gas_left": 90}},
+        ],
+    )
+
+    app = TraceTUI(trace_path, project_root=project_root)
+    async with app.run_test(size=(140, 50)) as pilot:
+        await pilot.pause()
+        await pilot.double_click("#frame-tree", offset=(3, 0))
+        await pilot.pause()
+        await pilot.click("#top-view-bytecode")
+        await pilot.pause()
+
+        assert app.top_view_mode == "bytecode"
+        rendered = str(app.query_one("#top-code-content").visual)
+        assert str(bytecode_path) in rendered
+        assert "LdU64(7)" in rendered
 
 
 @pytest.mark.asyncio

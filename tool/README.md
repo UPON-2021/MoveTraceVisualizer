@@ -84,22 +84,28 @@ uv run --project tool trace-debugger tui traces/sudo_core__position_tests_audit_
 Current TUI workflow:
 
 - left pane: clickable frame tree for call-stack navigation
-- top right: event table for the selected frame
-- bottom right: frame metadata plus full JSON for the selected event
+- top right: switchable work area for the selected frame
+- bottom right: frame metadata plus full JSON / pretty object detail for the selected event
 - search box: filter the current frame's events by kind, opcode, effect name, or free text
+- top-right pane can switch between:
+  - `Events`: event table for the selected frame
+  - `Bytecode`: bytecode/disassembly view from `build/*/disassembly`
+  - `Source`: source view from `build/*/debug_info`
 - detail pane can switch between:
   - `Raw`: original JSON-oriented detail
   - `Pretty`: formatted frame view showing `frame_path`, `function_name`, and recursive Sui CLI style object boxes for `Input` / `Output`
-- `右下详情栏` now also shows `Source` when matching build debug info is available:
-  - frame selection shows the function source span
-  - instruction selection highlights the mapped source line from `code_map`
-  - effect selection falls back to the nearest prior instruction in the same frame
-  - works for local modules and dependencies when `build/*/debug_info/**/*.json` points to readable source files
+
+Code views:
+
+- `Source` highlights the mapped source line from `build/*/debug_info/**/*.json`
+- `Bytecode` highlights the mapped bytecode line from `build/*/disassembly/**/*.json`
+- both local modules and dependencies are supported when the referenced files are readable
+- non-instruction events fall back to the nearest prior instruction in the same frame
 
 The current page names used in the TUI are:
 
 - `左栏栈帧树`
-- `右上事件表`
+- `右上代码区`
 - `右下详情栏`
 - `顶部搜索框`
 - `左下概览`

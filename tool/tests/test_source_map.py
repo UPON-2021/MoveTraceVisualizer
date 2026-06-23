@@ -51,9 +51,9 @@ def test_debug_info_index_resolves_function_and_pc_snippets(tmp_path: Path) -> N
                 "location": {"file_hash": "x", "start": function_start, "end": function_end},
                 "definition_location": {"file_hash": "x", "start": definition_start, "end": definition_end},
                 "type_parameters": [],
-                "parameters": [],
+                "parameters": [["value#0#0", {"file_hash": "x", "start": source_text.index("value: u64"), "end": source_text.index("value: u64") + len("value")}]],
                 "returns": [],
-                "locals": [],
+                "locals": [["doubled#1#0", {"file_hash": "x", "start": source_text.index("doubled ="), "end": source_text.index("doubled =") + len("doubled")}]],
                 "nops": {},
                 "labels": {"0": 0},
                 "code_map": {
@@ -83,6 +83,7 @@ def test_debug_info_index_resolves_function_and_pc_snippets(tmp_path: Path) -> N
                 }
             },
             {"Instruction": {"instruction": "MOVE_LOC", "pc": 0}},
+            {"Effect": {"Read": {"location": {"Local": [0, 0]}}}},
             {"CloseFrame": {"frame_id": 0, "gas_left": 90}},
         ],
     )
@@ -90,6 +91,7 @@ def test_debug_info_index_resolves_function_and_pc_snippets(tmp_path: Path) -> N
     index = build_trace_index(trace_path)
     frame = index.frames[0]
     event = index.events[2]
+    read_event = index.events[3]
 
     debug_index = DebugInfoIndex(project_root)
     function_info = debug_index.lookup_frame(frame)
@@ -100,9 +102,15 @@ def test_debug_info_index_resolves_function_and_pc_snippets(tmp_path: Path) -> N
     frame_snippet = debug_index.snippet_for_frame(frame)
     assert frame_snippet is not None
     assert frame_snippet.highlighted_line == 2
-    assert any("public fun helper" in line for line in frame_snippet.lines)
+    assert any("public fun helper" in line.text for line in frame_snippet.lines)
 
     event_snippet = debug_index.snippet_for_event(frame, event)
     assert event_snippet is not None
     assert event_snippet.highlighted_line == 3
-    assert any("let doubled = value + value;" in line for line in event_snippet.lines)
+    assert any("let doubled = value + value;" in line.text for line in event_snippet.lines)
+    assert event_snippet.primary_span is not None
+
+    read_snippet = debug_index.snippet_for_event(frame, read_event)
+    assert read_snippet is not None
+    assert read_snippet.secondary_spans
+    assert read_snippet.secondary_spans[0].label == "value#0#0"

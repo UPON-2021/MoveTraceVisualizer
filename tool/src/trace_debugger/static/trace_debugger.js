@@ -6,6 +6,8 @@
     topViewMode: "events",
     detailMode: "raw",
     search: "",
+    events: [],
+    breakpoints: new Set(),
     targets: {},
   };
 
@@ -36,6 +38,7 @@
       stepInto: document.getElementById("nav-step-into"),
       stepOver: document.getElementById("nav-step-over"),
       stepOut: document.getElementById("nav-step-out"),
+      runToBreakpoint: document.getElementById("nav-run-to-breakpoint"),
     },
   };
 
@@ -67,6 +70,7 @@
     el.navButtons.stepInto.disabled = !state.targets.stepInto && state.targets.stepInto !== 0;
     el.navButtons.stepOver.disabled = !state.targets.stepOver && state.targets.stepOver !== 0;
     el.navButtons.stepOut.disabled = !state.targets.stepOut && state.targets.stepOut !== 0;
+    el.navButtons.runToBreakpoint.disabled = nextBreakpointAfterCurrent() === null;
   }
 
   function renderTree(nodes) {
@@ -103,7 +107,34 @@
       if (row.index === state.selectedEventIndex) {
         tr.classList.add("is-selected");
       }
-      tr.innerHTML = `<td>${row.index}</td><td>${escapeHtml(row.kind)}</td><td>${escapeHtml(row.summary)}</td>`;
+      const breakpointCell = document.createElement("td");
+      breakpointCell.className = "event-table__bp";
+      const breakpointButton = document.createElement("button");
+      breakpointButton.type = "button";
+      breakpointButton.className = "bp-btn";
+      breakpointButton.textContent = "BP";
+      if (state.breakpoints.has(row.index)) {
+        breakpointButton.classList.add("is-active");
+      }
+      breakpointButton.addEventListener("click", (event) => {
+        event.stopPropagation();
+        toggleBreakpoint(row.index);
+      });
+      breakpointCell.appendChild(breakpointButton);
+
+      const indexCell = document.createElement("td");
+      indexCell.textContent = String(row.index);
+
+      const kindCell = document.createElement("td");
+      kindCell.textContent = row.kind;
+
+      const summaryCell = document.createElement("td");
+      summaryCell.textContent = row.summary;
+
+      tr.appendChild(breakpointCell);
+      tr.appendChild(indexCell);
+      tr.appendChild(kindCell);
+      tr.appendChild(summaryCell);
       tr.addEventListener("click", () => selectEvent(row.index));
       el.eventTable.appendChild(tr);
     });
@@ -130,12 +161,19 @@
 
   function applyFramePayload(payload) {
     state.selectedEventIndex = payload.selectedEventIndex ?? null;
+    state.events = payload.events || [];
     state.targets = payload.targets || {};
     updateNavButtons();
-    renderEvents(payload.events || []);
+    renderEvents(state.events);
     el.detail.textContent = payload.detail || "";
     el.bytecodeContent.textContent = payload.bytecodeContent || "";
     el.sourceContent.textContent = payload.sourceContent || "";
+    if (payload.bytecodeHtml) {
+      el.bytecodeContent.innerHTML = payload.bytecodeHtml;
+    }
+    if (payload.sourceHtml) {
+      el.sourceContent.innerHTML = payload.sourceHtml;
+    }
     renderTreeSelection();
   }
 
@@ -152,6 +190,7 @@
       top: state.topViewMode,
       search: state.search,
     });
+    sortedBreakpoints().forEach((breakpoint) => params.append("breakpoint", String(breakpoint)));
     if (preferredEventIndex !== null && preferredEventIndex !== undefined) {
       params.set("event", String(preferredEventIndex));
     }
@@ -168,7 +207,11 @@
     const payload = await fetchJson(`/api/trace/${encodeURIComponent(state.trace)}/navigate`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, eventIndex: state.selectedEventIndex }),
+      body: JSON.stringify({
+        action,
+        eventIndex: state.selectedEventIndex,
+        breakpoints: sortedBreakpoints(),
+      }),
     });
     if (payload.frameId === null || payload.frameId === undefined) {
       return;
@@ -176,11 +219,42 @@
     await selectFrame(payload.frameId, payload.eventIndex);
   }
 
+  function sortedBreakpoints() {
+    return Array.from(state.breakpoints).sort((left, right) => left - right);
+  }
+
+  function nextBreakpointAfterCurrent() {
+    if (state.selectedEventIndex === null || state.selectedEventIndex === undefined) {
+      return null;
+    }
+    let next = null;
+    state.breakpoints.forEach((eventIndex) => {
+      if (eventIndex <= state.selectedEventIndex) {
+        return;
+      }
+      if (next === null || eventIndex < next) {
+        next = eventIndex;
+      }
+    });
+    return next;
+  }
+
+  function toggleBreakpoint(eventIndex) {
+    if (state.breakpoints.has(eventIndex)) {
+      state.breakpoints.delete(eventIndex);
+    } else {
+      state.breakpoints.add(eventIndex);
+    }
+    renderEvents(state.events);
+    updateNavButtons();
+  }
+
   function bindEvents() {
     el.traceSelector?.addEventListener("change", async (event) => {
       state.trace = event.target.value;
       state.selectedFrameId = null;
       state.selectedEventIndex = null;
+      state.breakpoints = new Set();
       await bootstrap();
     });
 
@@ -216,6 +290,7 @@
     el.navButtons.stepInto.addEventListener("click", () => navigate("step_into"));
     el.navButtons.stepOver.addEventListener("click", () => navigate("step_over"));
     el.navButtons.stepOut.addEventListener("click", () => navigate("step_out"));
+    el.navButtons.runToBreakpoint.addEventListener("click", () => navigate("run_to_breakpoint"));
   }
 
   bindEvents();

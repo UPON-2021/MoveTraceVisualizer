@@ -68,6 +68,7 @@ def create_app(*, traces_dir: Path, initial_trace: str | None = None, project_ro
                     selected_event_index,
                     detail_mode="raw",
                     top_view_mode="events",
+                    breakpoints=set(),
                 ),
             }
         )
@@ -79,6 +80,7 @@ def create_app(*, traces_dir: Path, initial_trace: str | None = None, project_ro
         detail_mode = request.args.get("detail", "raw")
         top_view_mode = request.args.get("top", "events")
         search = request.args.get("search", "")
+        breakpoints = _breakpoints_from_values(request.args.getlist("breakpoint"))
         preferred = event_index if event_index is not None else trace.navigator.first_frame_event(frame_id)
         payload = _frame_payload(
             trace,
@@ -87,6 +89,7 @@ def create_app(*, traces_dir: Path, initial_trace: str | None = None, project_ro
             detail_mode=detail_mode,
             top_view_mode=top_view_mode,
             search=search,
+            breakpoints=breakpoints,
         )
         return jsonify(payload)
 
@@ -96,15 +99,22 @@ def create_app(*, traces_dir: Path, initial_trace: str | None = None, project_ro
         payload = request.get_json(silent=True) or {}
         current_event_index = payload.get("eventIndex")
         action = str(payload.get("action", "next"))
-        next_event_index = trace.navigator.move(current_event_index, action)
+        breakpoints = _breakpoints_from_values(payload.get("breakpoints"))
+        next_event_index = trace.navigator.move(current_event_index, action, breakpoints)
         if next_event_index is None:
-            return jsonify({"eventIndex": current_event_index, "frameId": trace.navigator.frame_for_event(current_event_index)})
+            return jsonify(
+                {
+                    "eventIndex": current_event_index,
+                    "frameId": trace.navigator.frame_for_event(current_event_index),
+                    "targets": _targets_payload(trace.navigator, current_event_index, breakpoints),
+                }
+            )
         frame_id = trace.navigator.frame_for_event(next_event_index)
         return jsonify(
             {
                 "eventIndex": next_event_index,
                 "frameId": frame_id,
-                "targets": _targets_payload(trace.navigator, next_event_index),
+                "targets": _targets_payload(trace.navigator, next_event_index, breakpoints),
             }
         )
 
@@ -146,6 +156,7 @@ def _frame_payload(
     detail_mode: str,
     top_view_mode: str,
     search: str = "",
+    breakpoints: set[int] | None = None,
 ) -> dict[str, Any]:
     if frame_id is None:
         return {
@@ -155,7 +166,9 @@ def _frame_payload(
             "topContent": "",
             "bytecodeContent": "",
             "sourceContent": "",
-            "targets": _targets_payload(trace.navigator, None),
+            "bytecodeHtml": "",
+            "sourceHtml": "",
+            "targets": _targets_payload(trace.navigator, None, breakpoints),
         }
 
     if frame_id not in trace.trace_index.frames:
@@ -168,6 +181,8 @@ def _frame_payload(
     event = trace.trace_index.events[event_index] if event_index is not None else None
     bytecode_content = "\n".join(trace.renderer.render_bytecode_lines(frame, event_index, event, width=110))
     source_content = "\n".join(trace.renderer.render_source_lines(frame, event_index, event))
+    bytecode_html = trace.renderer.render_bytecode_html(frame, event_index, event)
+    source_html = trace.renderer.render_source_html(frame, event_index, event)
     if top_view_mode == "source":
         top_content = source_content
     elif top_view_mode == "bytecode":
@@ -188,7 +203,9 @@ def _frame_payload(
         "topContent": top_content,
         "bytecodeContent": bytecode_content,
         "sourceContent": source_content,
-        "targets": _targets_payload(trace.navigator, event_index),
+        "bytecodeHtml": bytecode_html,
+        "sourceHtml": source_html,
+        "targets": _targets_payload(trace.navigator, event_index, breakpoints),
     }
 
 
@@ -244,14 +261,19 @@ def _trace_summary(trace_index: TraceIndex) -> dict[str, Any]:
     }
 
 
-def _targets_payload(navigator: DebugNavigator, event_index: int | None) -> dict[str, Any]:
-    targets = navigator.targets_for_event(event_index)
+def _targets_payload(
+    navigator: DebugNavigator,
+    event_index: int | None,
+    breakpoints: set[int] | None = None,
+) -> dict[str, Any]:
+    targets = navigator.targets_for_event(event_index, breakpoints)
     return {
         "back": navigator.event_for_cursor(targets.back),
         "next": navigator.event_for_cursor(targets.next),
         "stepInto": navigator.event_for_cursor(targets.step_into),
         "stepOver": navigator.event_for_cursor(targets.step_over),
         "stepOut": navigator.event_for_cursor(targets.step_out),
+        "runToBreakpoint": navigator.event_for_cursor(targets.run_to_breakpoint),
     }
 
 
@@ -259,6 +281,19 @@ def _optional_int(raw: str | None) -> int | None:
     if raw is None or raw == "":
         return None
     return int(raw)
+
+
+def _breakpoints_from_values(raw_values: Any) -> set[int]:
+    if raw_values is None:
+        return set()
+    if isinstance(raw_values, (str, int)):
+        raw_values = [raw_values]
+    breakpoints: set[int] = set()
+    for raw in raw_values:
+        if raw is None or raw == "":
+            continue
+        breakpoints.add(int(raw))
+    return breakpoints
 
 
 def _event_search_text(event: dict[str, Any]) -> str:

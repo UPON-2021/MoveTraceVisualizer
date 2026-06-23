@@ -826,11 +826,11 @@ async def test_tui_debug_step_over_stays_in_same_frame(tmp_path: Path) -> None:
         await pilot.pause()
 
         assert app.selected_frame_id == 0
-        assert app.selected_event_index == 3
+        assert app.selected_event_index == 8
 
 
 @pytest.mark.asyncio
-async def test_tui_debug_step_over_inside_child_frame_uses_same_frame_event(tmp_path: Path) -> None:
+async def test_tui_debug_step_over_inside_child_frame_steps_out_when_no_later_instruction_exists(tmp_path: Path) -> None:
     trace_path = tmp_path / "sample.json"
     write_trace(trace_path, sample_trace_events())
 
@@ -846,8 +846,8 @@ async def test_tui_debug_step_over_inside_child_frame_uses_same_frame_event(tmp_
         await pilot.click("#debug-step-over")
         await pilot.pause()
 
-        assert app.selected_frame_id == 1
-        assert app.selected_event_index == 6
+        assert app.selected_frame_id == 0
+        assert app.selected_event_index == 8
 
 
 @pytest.mark.asyncio
@@ -898,3 +898,53 @@ async def test_tui_debug_shortcuts_work_from_selected_event(tmp_path: Path) -> N
         await pilot.pause()
         assert app.selected_frame_id == 1
         assert app.selected_event_index == 6
+
+
+@pytest.mark.asyncio
+async def test_tui_can_toggle_breakpoint_and_run_to_it(tmp_path: Path) -> None:
+    trace_path = tmp_path / "sample.json"
+    write_trace(trace_path, sample_trace_events())
+
+    app = TraceTUI(trace_path)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await pilot.pause()
+        await pilot.double_click("#frame-tree", offset=(3, 0))
+        await pilot.pause()
+
+        assert app.selected_frame_id == 0
+        assert app.selected_event_index == 2
+        assert app.breakpoints == set()
+
+        table = app.query_one("#event-table")
+        table.move_cursor(row=1, column=0)
+        await pilot.press("enter")
+        await pilot.pause()
+
+        assert app.selected_event_index == 3
+
+        await pilot.press("b")
+        await pilot.pause()
+
+        assert app.breakpoints == {3}
+
+        table_rendered = str(table)
+        assert app.query_one("#debug-run-to-breakpoint",).disabled is True
+
+        table.move_cursor(row=0, column=0)
+        await pilot.press("enter")
+        await pilot.pause()
+
+        assert app.selected_event_index == 2
+        assert app.query_one("#debug-run-to-breakpoint").disabled is False
+
+        await pilot.press("r")
+        await pilot.pause()
+
+        assert app.selected_frame_id == 0
+        assert app.selected_event_index == 3
+
+        await pilot.press("b")
+        await pilot.pause()
+
+        assert app.breakpoints == set()
+        assert app.query_one("#debug-run-to-breakpoint").disabled is True

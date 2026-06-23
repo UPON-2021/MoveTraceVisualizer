@@ -200,6 +200,54 @@ input {
   min-height: 100%;
 }
 
+.snippet-path,
+.snippet-meta,
+.snippet-code,
+.snippet-line {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.snippet-path {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.snippet-meta {
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+
+.snippet-line {
+  display: block;
+}
+
+.snippet-line--active {
+  background: rgba(98, 167, 255, 0.08);
+}
+
+.snippet-prefix,
+.snippet-line-no {
+  color: var(--muted);
+}
+
+.snippet-line--active .snippet-prefix,
+.snippet-line--active .snippet-line-no {
+  color: var(--accent);
+}
+
+.snippet-highlight--primary {
+  background: rgba(98, 167, 255, 0.28);
+  color: #f4f8ff;
+  border-radius: 3px;
+}
+
+.snippet-highlight--secondary {
+  background: rgba(246, 193, 119, 0.34);
+  color: #fff5df;
+  border-radius: 3px;
+}
+
 .event-table {
   width: 100%;
   border-collapse: collapse;
@@ -213,6 +261,10 @@ input {
   vertical-align: top;
 }
 
+.event-table__bp {
+  width: 60px;
+}
+
 .event-table tbody tr {
   cursor: pointer;
 }
@@ -220,6 +272,26 @@ input {
 .event-table tbody tr:hover,
 .event-table tbody tr.is-selected {
   background: rgba(98, 167, 255, 0.12);
+}
+
+.bp-btn {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  border-radius: 4px;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+
+.bp-btn:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.bp-btn.is-active {
+  background: var(--accent-2);
+  border-color: var(--accent);
+  color: var(--text);
 }
 
 .tree-node {

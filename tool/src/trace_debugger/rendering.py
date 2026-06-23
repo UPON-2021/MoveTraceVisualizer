@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import html
 import json
 import textwrap
 from pathlib import Path
 from typing import Any
 
+from rich.text import Text
+
 from trace_debugger.model import FrameRecord, TraceIndex, frame_display_path
-from trace_debugger.source_map import DebugInfoIndex, RenderedSourceSnippet
+from trace_debugger.source_map import DebugInfoIndex, RenderedSourceSnippet, RenderedSnippetLine
 
 
 class TraceRenderer:
@@ -91,6 +94,22 @@ class TraceRenderer:
         snippet = self.resolve_source_snippet(frame, event_index, event)
         return self._render_snippet_lines(snippet)
 
+    def render_source_rich_text(self, frame: FrameRecord, event_index: int | None, event: dict | None) -> Text:
+        snippet = self.resolve_source_snippet(frame, event_index, event)
+        return self._render_snippet_rich_text(snippet)
+
+    def render_bytecode_rich_text(self, frame: FrameRecord, event_index: int | None, event: dict | None) -> Text:
+        snippet = self.resolve_bytecode_snippet(frame, event_index, event)
+        return self._render_snippet_rich_text(snippet)
+
+    def render_source_html(self, frame: FrameRecord, event_index: int | None, event: dict | None) -> str:
+        snippet = self.resolve_source_snippet(frame, event_index, event)
+        return self._render_snippet_html(snippet)
+
+    def render_bytecode_html(self, frame: FrameRecord, event_index: int | None, event: dict | None) -> str:
+        snippet = self.resolve_bytecode_snippet(frame, event_index, event)
+        return self._render_snippet_html(snippet)
+
     def render_bytecode_lines(self, frame: FrameRecord, event_index: int | None, event: dict | None, *, width: int = 96) -> list[str]:
         snippet = self.resolve_bytecode_snippet(frame, event_index, event)
         if snippet is None:
@@ -100,7 +119,7 @@ class TraceRenderer:
         if snippet.highlighted_line is not None:
             lines.append(f"highlighted_line: {snippet.highlighted_line}")
         lines.append("")
-        for line in snippet.lines:
+        for line in self._snippet_plain_lines(snippet):
             lines.extend(self._wrap_line(line, width=max(36, width)))
         return lines
 
@@ -146,8 +165,86 @@ class TraceRenderer:
         if snippet.highlighted_line is not None:
             lines.append(f"highlighted_line: {snippet.highlighted_line}")
         lines.append("")
-        lines.extend(snippet.lines)
+        lines.extend(self._snippet_plain_lines(snippet))
         return lines
+
+    def _snippet_plain_lines(self, snippet: RenderedSourceSnippet) -> list[str]:
+        return [f"{line.prefix}{line.line_number:4d} {line.text}" for line in snippet.lines]
+
+    def _render_snippet_rich_text(self, snippet: RenderedSourceSnippet | None) -> Text:
+        if snippet is None:
+            return Text("No mapping available")
+
+        text = Text()
+        text.append(str(snippet.path), style="bold")
+        if snippet.highlighted_line is not None:
+            text.append(f"\nhighlighted_line: {snippet.highlighted_line}", style="dim")
+        text.append("\n\n")
+
+        for index, line in enumerate(snippet.lines):
+            if index:
+                text.append("\n")
+            text.append_text(self._render_rich_snippet_line(line))
+        return text
+
+    def _render_rich_snippet_line(self, line: RenderedSnippetLine) -> Text:
+        text = Text()
+        prefix_style = "bold cyan" if line.prefix == ">" else "dim"
+        line_no_style = "bold cyan" if line.prefix == ">" else "dim"
+        text.append(line.prefix, style=prefix_style)
+        text.append(f"{line.line_number:4d} ", style=line_no_style)
+        text.append(line.text)
+        text.stylize("reverse", 0, 1 if line.prefix == ">" else 0)
+        code_offset = len(line.prefix) + 5
+        for start, end, kind in line.highlight_columns:
+            style = self._snippet_highlight_style(kind)
+            text.stylize(style, code_offset + start, code_offset + end)
+        return text
+
+    def _render_snippet_html(self, snippet: RenderedSourceSnippet | None) -> str:
+        if snippet is None:
+            return '<div class="snippet-empty">No mapping available</div>'
+
+        parts = [f'<div class="snippet-path">{html.escape(str(snippet.path))}</div>']
+        if snippet.highlighted_line is not None:
+            parts.append(f'<div class="snippet-meta">highlighted_line: {snippet.highlighted_line}</div>')
+        parts.append('<div class="snippet-code">')
+        for line in snippet.lines:
+            parts.append(self._render_snippet_html_line(line))
+        parts.append("</div>")
+        return "".join(parts)
+
+    def _render_snippet_html_line(self, line: RenderedSnippetLine) -> str:
+        css_classes = ["snippet-line"]
+        if line.prefix == ">":
+            css_classes.append("snippet-line--active")
+
+        content_parts: list[str] = []
+        cursor = 0
+        for start, end, kind in sorted(line.highlight_columns, key=lambda item: (item[0], item[1])):
+            start = max(cursor, start)
+            if start > cursor:
+                content_parts.append(html.escape(line.text[cursor:start]))
+            if end > start:
+                span_text = html.escape(line.text[start:end])
+                content_parts.append(f'<span class="snippet-highlight snippet-highlight--{kind}">{span_text}</span>')
+                cursor = end
+        if cursor < len(line.text):
+            content_parts.append(html.escape(line.text[cursor:]))
+
+        code_html = "".join(content_parts) if content_parts else html.escape(line.text)
+        return (
+            f'<div class="{" ".join(css_classes)}">'
+            f'<span class="snippet-prefix">{html.escape(line.prefix)}</span>'
+            f'<span class="snippet-line-no">{line.line_number:4d}</span>'
+            f'<span class="snippet-code-text"> {code_html}</span>'
+            "</div>"
+        )
+
+    def _snippet_highlight_style(self, kind: str) -> str:
+        if kind == "secondary":
+            return "bold black on #f6c177"
+        return "bold black on #7dcfff"
 
     def _render_frame_summary_lines(self, frame: FrameRecord, width: int) -> list[str]:
         rows = [

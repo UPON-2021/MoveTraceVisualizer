@@ -99,6 +99,64 @@ def test_web_navigation_api_moves_between_frames(tmp_path: Path) -> None:
     assert step_out_payload["frameId"] == 0
 
 
+def test_web_navigation_step_over_steps_out_when_current_frame_has_no_later_instruction(tmp_path: Path) -> None:
+    traces_dir = tmp_path / "traces"
+    traces_dir.mkdir()
+    trace_path = traces_dir / "sample.json"
+    write_trace(trace_path, sample_trace_events())
+
+    app = create_app(traces_dir=traces_dir, initial_trace="sample.json", project_root=tmp_path)
+    client = app.test_client()
+
+    next_response = client.post("/api/trace/sample.json/navigate", json={"action": "next", "eventIndex": 5})
+    assert next_response.status_code == 200
+    next_payload = next_response.get_json()
+    assert next_payload["eventIndex"] == 6
+    assert next_payload["frameId"] == 1
+
+    step_over_response = client.post("/api/trace/sample.json/navigate", json={"action": "step_over", "eventIndex": 5})
+    assert step_over_response.status_code == 200
+    step_over_payload = step_over_response.get_json()
+    assert step_over_payload["eventIndex"] == 8
+    assert step_over_payload["frameId"] == 0
+
+
+def test_web_navigation_run_to_breakpoint_uses_next_later_breakpoint(tmp_path: Path) -> None:
+    traces_dir = tmp_path / "traces"
+    traces_dir.mkdir()
+    trace_path = traces_dir / "sample.json"
+    write_trace(trace_path, sample_trace_events())
+
+    app = create_app(traces_dir=traces_dir, initial_trace="sample.json", project_root=tmp_path)
+    client = app.test_client()
+
+    response = client.post(
+        "/api/trace/sample.json/navigate",
+        json={"action": "run_to_breakpoint", "eventIndex": 2, "breakpoints": [2, 8]},
+    )
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["eventIndex"] == 8
+    assert payload["frameId"] == 0
+    assert payload["targets"]["runToBreakpoint"] is None
+
+
+def test_web_frame_payload_preserves_breakpoint_targets(tmp_path: Path) -> None:
+    traces_dir = tmp_path / "traces"
+    traces_dir.mkdir()
+    trace_path = traces_dir / "sample.json"
+    write_trace(trace_path, sample_trace_events())
+
+    app = create_app(traces_dir=traces_dir, initial_trace="sample.json", project_root=tmp_path)
+    client = app.test_client()
+
+    response = client.get("/api/trace/sample.json/frame/0?detail=raw&top=events&event=2&breakpoint=8")
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["selectedEventIndex"] == 2
+    assert payload["targets"]["runToBreakpoint"] == 8
+
+
 def test_web_index_page_renders_shell(tmp_path: Path) -> None:
     traces_dir = tmp_path / "traces"
     traces_dir.mkdir()
@@ -148,3 +206,25 @@ def test_web_frame_payload_keeps_source_and_bytecode_content_for_all_top_modes(m
         payload = response.get_json()
         assert payload["sourceContent"] == "SOURCE-LINE-1\nSOURCE-LINE-2"
         assert payload["bytecodeContent"] == "BYTECODE-WIDTH-110\nBYTECODE-LINE-2"
+
+
+def test_web_frame_payload_includes_highlight_html(monkeypatch, tmp_path: Path) -> None:
+    traces_dir = tmp_path / "traces"
+    traces_dir.mkdir()
+    trace_path = traces_dir / "sample.json"
+    write_trace(trace_path, sample_trace_events())
+
+    app = create_app(traces_dir=traces_dir, initial_trace="sample.json", project_root=tmp_path)
+    client = app.test_client()
+    bootstrap = client.get("/api/trace/sample.json/bootstrap")
+    assert bootstrap.status_code == 200
+
+    cached = next(iter(app.config["TRACE_CACHE"].values()))
+    monkeypatch.setattr(cached.renderer, "render_source_html", lambda *_args, **_kwargs: '<div class="snippet-highlight snippet-highlight--secondary">value</div>')
+    monkeypatch.setattr(cached.renderer, "render_bytecode_html", lambda *_args, **_kwargs: '<div class="snippet-highlight snippet-highlight--primary">CALL</div>')
+
+    response = client.get("/api/trace/sample.json/frame/1?detail=raw&top=source")
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert "snippet-highlight--secondary" in payload["sourceHtml"]
+    assert "snippet-highlight--primary" in payload["bytecodeHtml"]

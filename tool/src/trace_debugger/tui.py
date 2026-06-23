@@ -205,6 +205,12 @@ class TraceTUI(App[None]):
         margin: 0 1 0 0;
     }
 
+    #debug-toggle-breakpoint,
+    #debug-run-to-breakpoint {
+        width: 14;
+        margin: 0 1 0 0;
+    }
+
     #top-view-events,
     #top-view-bytecode,
     #top-view-source {
@@ -277,6 +283,8 @@ class TraceTUI(App[None]):
         ("i", "debug_step_into", "Step Into"),
         ("o", "debug_step_over", "Step Over"),
         ("u", "debug_step_out", "Step Out"),
+        ("b", "toggle_breakpoint", "Toggle Breakpoint"),
+        ("r", "run_to_breakpoint", "Run To Breakpoint"),
     ]
 
     selected_frame_id: reactive[int | None] = reactive(None)
@@ -294,6 +302,7 @@ class TraceTUI(App[None]):
         self.top_pane_height = 18
         self.debug_cursor = 0
         self._synchronizing_table = False
+        self.breakpoints: set[int] = set()
         self.project_root = project_root.resolve() if project_root is not None else self._guess_project_root(trace_path)
         self.renderer: TraceRenderer | None = None
         self.navigator: DebugNavigator | None = None
@@ -318,6 +327,8 @@ class TraceTUI(App[None]):
                             yield Button("Step Over", id="debug-step-over", compact=True)
                             yield Button("Step Out", id="debug-step-out", compact=True)
                             yield Button("Next", id="debug-next", compact=True)
+                            yield Button("Toggle BP", id="debug-toggle-breakpoint", compact=True)
+                            yield Button("Run To BP", id="debug-run-to-breakpoint", compact=True)
                         with Horizontal(id="top-pane-toolbar"):
                             yield Button("Events", id="top-view-events", compact=True)
                             yield Button("Bytecode", id="top-view-bytecode", compact=True)
@@ -348,7 +359,7 @@ class TraceTUI(App[None]):
         self.sub_title = "Double-click a frame to open its event browser"
 
         table = self.query_one("#event-table", DataTable)
-        table.add_columns("idx", "kind", "summary")
+        table.add_columns("bp", "idx", "kind", "summary")
 
         self._populate_tree()
         self._update_summary()
@@ -387,6 +398,12 @@ class TraceTUI(App[None]):
 
     def action_debug_step_out(self) -> None:
         self._step_out()
+
+    def action_toggle_breakpoint(self) -> None:
+        self._toggle_breakpoint()
+
+    def action_run_to_breakpoint(self) -> None:
+        self._run_to_breakpoint()
 
     def on_tree_node_selected(self, event: Tree.NodeSelected[int]) -> None:
         if event.node.data is not None:
@@ -463,6 +480,10 @@ class TraceTUI(App[None]):
             self.action_debug_step_out()
         elif event.button.id == "debug-next":
             self.action_debug_next()
+        elif event.button.id == "debug-toggle-breakpoint":
+            self.action_toggle_breakpoint()
+        elif event.button.id == "debug-run-to-breakpoint":
+            self.action_run_to_breakpoint()
         elif event.button.id == "detail-raw-toggle":
             self.detail_view_mode = "raw"
             self._update_detail_toggle_buttons()
@@ -558,6 +579,7 @@ class TraceTUI(App[None]):
             row_number = len(self.current_event_rows)
             self.current_event_rows.append(event_index)
             table.add_row(
+                "*" if event_index in self.breakpoints else "",
                 str(event_index),
                 next(iter(event)),
                 summarize_event(event),
@@ -615,7 +637,7 @@ class TraceTUI(App[None]):
             f"frames: {len(self.trace_index.frames)}",
             f"events: {len(self.trace_index.events)}",
             "mouse: double-click frame to open events",
-            "keys: q quit | f search | esc clear",
+            "keys: q quit | f search | esc clear | b breakpoint | r run-to-bp",
         ]
         for summary_id in ("#summary", "#summary-split"):
             self.query_one(summary_id, Static).update("\n".join(lines))
@@ -655,12 +677,16 @@ class TraceTUI(App[None]):
         step_over = self.query_one("#debug-step-over", Button)
         step_out = self.query_one("#debug-step-out", Button)
         next_button = self.query_one("#debug-next", Button)
+        toggle_breakpoint = self.query_one("#debug-toggle-breakpoint", Button)
+        run_to_breakpoint = self.query_one("#debug-run-to-breakpoint", Button)
         states = self._debug_targets()
         back.disabled = states["back"] is None
         step_into.disabled = states["step_into"] is None
         step_over.disabled = states["step_over"] is None
         step_out.disabled = states["step_out"] is None
         next_button.disabled = states["next"] is None
+        toggle_breakpoint.disabled = self.selected_event_index is None or not self.event_panel_visible
+        run_to_breakpoint.disabled = states["run_to_breakpoint"] is None
 
     def _apply_split_width(self, screen_x: float) -> None:
         left_pane = self.query_one("#split-left-pane", Vertical)
@@ -730,14 +756,12 @@ class TraceTUI(App[None]):
             event = self.trace_index.events[self.selected_event_index]
 
         if self.top_view_mode == "source":
-            lines = self.renderer.render_source_lines(frame, self.selected_event_index, event)
             if source_content is not None:
-                source_content.update("\n".join(lines) if lines else "No source mapping available")
+                source_content.update(self.renderer.render_source_rich_text(frame, self.selected_event_index, event))
             return
 
-        lines = self.renderer.render_bytecode_lines(frame, self.selected_event_index, event, width=self._top_code_content_width())
         if bytecode_content is not None:
-            bytecode_content.update("\n".join(lines) if lines else "No bytecode mapping available")
+            bytecode_content.update(self.renderer.render_bytecode_rich_text(frame, self.selected_event_index, event))
 
     def _detail_content_width(self) -> int:
         detail = self.query_one("#detail-content", Static)
@@ -782,6 +806,28 @@ class TraceTUI(App[None]):
 
     def _step_out(self) -> None:
         target = self._debug_targets()["step_out"]
+        if target is not None:
+            self._activate_global_event_index(target)
+
+    def _toggle_breakpoint(self) -> None:
+        if not self.event_panel_visible or self.selected_event_index is None:
+            return
+        if self.selected_event_index in self.breakpoints:
+            self.breakpoints.remove(self.selected_event_index)
+        else:
+            self.breakpoints.add(self.selected_event_index)
+        if self.selected_frame_id is not None:
+            search_value = self.query_one("#search", Input).value
+            self._populate_event_table(
+                self.selected_frame_id,
+                search_value,
+                preferred_event_index=self.selected_event_index,
+            )
+            return
+        self._update_debug_buttons()
+
+    def _run_to_breakpoint(self) -> None:
+        target = self._debug_targets()["run_to_breakpoint"]
         if target is not None:
             self._activate_global_event_index(target)
 
@@ -838,15 +884,23 @@ class TraceTUI(App[None]):
         assert self.navigator is not None
         ordered = self.trace_index.ordered_event_indices
         if not self.event_panel_visible or not ordered:
-            return {"back": None, "step_into": None, "step_over": None, "step_out": None, "next": None}
+            return {
+                "back": None,
+                "step_into": None,
+                "step_over": None,
+                "step_out": None,
+                "next": None,
+                "run_to_breakpoint": None,
+            }
         current_event = self.navigator.event_for_cursor(max(0, min(self.debug_cursor, len(ordered) - 1)))
-        targets = self.navigator.targets_for_event(current_event)
+        targets = self.navigator.targets_for_event(current_event, self.breakpoints)
         return {
             "back": targets.back,
             "next": targets.next,
             "step_into": targets.step_into,
             "step_over": targets.step_over,
             "step_out": targets.step_out,
+            "run_to_breakpoint": targets.run_to_breakpoint,
         }
 
     def _first_frame_event(self, frame_id: int) -> int | None:

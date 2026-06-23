@@ -118,14 +118,20 @@ Current navigation / layout behavior:
   - `Back`: 全局时间线回退到上一个事件
   - `Next`: 全局时间线前进到下一个事件
   - `Step Into`: 前进到下一条可见 trace 事件
-  - `Step Over`: 跳到当前 frame 的下一条可见事件
+  - `Step Over`: 跳到当前 frame 的下一条 `Instruction`；如果当前 frame 后面已无更多指令，则等价于从当前调用点退回父 frame 继续
   - `Step Out`: 跳回父 frame 在当前调用返回后的下一条可见事件
+  - `Run To BP`: 沿全局事件时间线前进，停在当前事件之后的下一个断点
+- 断点当前按“事件级”实现：
+  - 断点 key 是 `event_index`
+  - 不会停在当前已选中的断点上，只会找后面的下一个断点
 - 快捷键：
   - `[` back
   - `]` next
   - `i` step into
   - `o` step over
   - `u` step out
+  - `b` toggle breakpoint
+  - `r` run to breakpoint
 
 Current `Pretty` detail rendering:
 
@@ -143,6 +149,8 @@ Current `Pretty` detail rendering:
   - function source span comes from `function_map[member_index].location`
   - highlighted function signature comes from `definition_location`
   - instruction highlight comes from `Instruction.pc -> function_map[].code_map[pc]`
+  - parameter/local variable highlight can come from `function_map[].parameters` and `function_map[].locals`
+  - `Effect.Read/Write` locations with `Local` / nested `Indexed(Local, ...)` can be mapped back to those spans
   - non-instruction events fall back to the nearest prior instruction inside the same frame
 - `右上代码区/Bytecode` uses disassembly info:
   - module lookup comes from `build/*/disassembly/**/*.json`
@@ -164,7 +172,8 @@ Current `Pretty` detail rendering:
   - left: frame tree
   - top-right: `Events` / `Bytecode` / `Source`
   - bottom-right: `Raw` / `Pretty`
-  - debug toolbar: `Back` / `Next` / `Step Into` / `Step Over` / `Step Out`
+  - debug toolbar: `Back` / `Next` / `Step Into` / `Step Over` / `Step Out` / `Run To BP`
+  - event table has a breakpoint column; clicking `BP` toggles that event's breakpoint
 - Web top pane behavior:
   - frame payloads now always include both `bytecodeContent` and `sourceContent`
   - switching `Events` / `Bytecode` / `Source` is now a front-end display switch
@@ -231,6 +240,26 @@ Web-specific test coverage:
     - always compute both `bytecodeContent` and `sourceContent` in `web.py`
     - make top-view switching in `trace_debugger.js` local unless switching back to `Events`
     - constrain the Web layout to the viewport in CSS so code panes scroll internally
+- Navigation fix on 2026-06-23:
+  - shared `step over` behavior used to advance to the next same-frame event, so it often looked identical to `next`
+  - `step over` now advances to the next same-frame `Instruction`
+  - if the current frame has no later instruction, `step over` falls back to stepping out
+- Highlighting upgrade on 2026-06-23:
+  - source/bytecode snippets now carry character-level highlight spans instead of line-only markers
+  - primary highlight shows the current function definition or current instruction-mapped expression
+  - secondary highlight shows the mapped parameter/local name when an event targets `Local` storage
+  - Web renders these spans as HTML; TUI renders them with Rich text styling
+  - some compiler-generated temporaries still appear as `%#...` names because that is what debug info exposes
+- Breakpoint support on 2026-06-23:
+  - shared navigation now understands `run_to_breakpoint`
+  - TUI:
+    - event table adds a `bp` marker column
+    - `Toggle BP` button and `Run To BP` button were added
+    - keyboard shortcuts: `b` and `r`
+  - Web:
+    - event table adds a `BP` toggle button column
+    - debug toolbar adds `Run To BP`
+    - selected breakpoints are sent to `/navigate` and `/frame` so button enabled state stays correct
 
 ## Remaining Work
 

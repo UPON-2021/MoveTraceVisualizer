@@ -105,6 +105,7 @@ Code views:
 
 - `Source` highlights the mapped source line from `build/*/debug_info/**/*.json`
 - `Bytecode` highlights the mapped bytecode line from `build/*/disassembly/**/*.json`
+- `Source` and `Bytecode` keep independent scroll positions when switching between them
 - both local modules and dependencies are supported when the referenced files are readable
 - non-instruction events fall back to the nearest prior instruction in the same frame
 

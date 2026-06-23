@@ -347,7 +347,7 @@ async def test_tui_pretty_detail_shows_source_snippet(tmp_path: Path) -> None:
 
         assert app.top_view_mode == "source"
         assert app.query_one("#top-events-pane", Vertical).display is False
-        top_code = app.query_one("#top-code-content")
+        top_code = app.query_one("#top-source-content")
         rendered = str(top_code.visual)
         assert str(source_path) in rendered
         assert "public fun helper" in rendered
@@ -442,9 +442,175 @@ B0:
         await pilot.pause()
 
         assert app.top_view_mode == "bytecode"
-        rendered = str(app.query_one("#top-code-content").visual)
+        rendered = str(app.query_one("#top-bytecode-content").visual)
         assert str(bytecode_path) in rendered
         assert "LdU64(7)" in rendered
+
+
+@pytest.mark.asyncio
+async def test_tui_bytecode_and_source_keep_independent_scroll_positions(tmp_path: Path) -> None:
+    project_root = tmp_path / "repo"
+    source_dir = project_root / "sources"
+    debug_dir = project_root / "build" / "sample_pkg" / "debug_info"
+    disassembly_dir = project_root / "build" / "sample_pkg" / "disassembly"
+    traces_dir = project_root / "traces"
+    source_dir.mkdir(parents=True)
+    debug_dir.mkdir(parents=True)
+    disassembly_dir.mkdir(parents=True)
+    traces_dir.mkdir()
+
+    source_body = "\n".join(f"        let x{i} = {i};" for i in range(80))
+    source_text = f"""module sample::sample {{
+    public fun helper(): u64 {{
+{source_body}
+        7
+    }}
+}}
+"""
+    source_path = source_dir / "sample.move"
+    source_path.write_text(source_text, encoding="utf-8")
+    function_start = source_text.index("public fun helper")
+    function_end = source_text.rindex("    }\n") + len("    }\n")
+    definition_end = function_start + len("public fun helper")
+    pc_start = source_text.rindex("        7")
+    pc_end = pc_start + len("        7")
+    (debug_dir / "sample.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "from_file_path": str(source_path),
+                "definition_location": {"file_hash": "x", "start": 0, "end": 0},
+                "module_name": ["0x0", "sample"],
+                "struct_map": {},
+                "enum_map": {},
+                "constant_map": {},
+                "function_map": {
+                    "3": {
+                        "location": {"file_hash": "x", "start": function_start, "end": function_end},
+                        "definition_location": {"file_hash": "x", "start": function_start, "end": definition_end},
+                        "type_parameters": [],
+                        "parameters": [],
+                        "returns": [],
+                        "locals": [],
+                        "nops": {},
+                        "labels": {"0": 0},
+                        "code_map": {"0": {"file_hash": "x", "start": pc_start, "end": pc_end}},
+                        "is_native": False,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    bytecode_lines = "\n".join(f"\t{i}: LdU64({i})" for i in range(120))
+    bytecode_text = f"""module 0x0.sample {{
+public fun helper(): u64 {{
+B0:
+{bytecode_lines}
+\t121: Ret
+}}
+}}
+"""
+    bytecode_path = disassembly_dir / "sample.mvb"
+    bytecode_path.write_text(bytecode_text, encoding="utf-8")
+    bytecode_function_start = bytecode_text.index("public fun helper")
+    bytecode_function_end = bytecode_text.index("}\n}") + 2
+    bytecode_definition_end = bytecode_function_start + len("helper")
+    bytecode_pc_start = bytecode_text.index("\t0: LdU64(0)")
+    bytecode_pc_end = bytecode_pc_start + len("\t0: LdU64(0)")
+    (disassembly_dir / "sample.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "from_file_path": str(bytecode_path),
+                "definition_location": {"file_hash": "x", "start": 0, "end": 0},
+                "module_name": ["0x0", "sample"],
+                "struct_map": {},
+                "enum_map": {},
+                "constant_map": {},
+                "function_map": {
+                    "3": {
+                        "location": {
+                            "file_hash": "x",
+                            "start": bytecode_function_start,
+                            "end": bytecode_function_end,
+                        },
+                        "definition_location": {
+                            "file_hash": "x",
+                            "start": bytecode_function_start,
+                            "end": bytecode_definition_end,
+                        },
+                        "type_parameters": [],
+                        "parameters": [],
+                        "returns": [],
+                        "locals": [],
+                        "nops": {},
+                        "labels": {"0": 0},
+                        "code_map": {"0": {"file_hash": "x", "start": bytecode_pc_start, "end": bytecode_pc_end}},
+                        "is_native": False,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    trace_path = traces_dir / "sample.json"
+    write_trace(
+        trace_path,
+        [
+            {"version": 3},
+            {
+                "OpenFrame": {
+                    "frame": {
+                        "frame_id": 0,
+                        "function_name": "helper",
+                        "module": {"name": "sample", "address": "0x0"},
+                        "binary_member_index": 3,
+                    },
+                    "gas_left": 100,
+                }
+            },
+            {"Instruction": {"instruction": "LD_U64", "pc": 0}},
+            {"CloseFrame": {"frame_id": 0, "gas_left": 90}},
+        ],
+    )
+
+    app = TraceTUI(trace_path, project_root=project_root)
+    async with app.run_test(size=(140, 35)) as pilot:
+        await pilot.pause()
+        await pilot.double_click("#frame-tree", offset=(3, 0))
+        await pilot.pause()
+
+        await pilot.click("#top-view-bytecode")
+        await pilot.pause()
+        bytecode_pane = app.query_one("#top-bytecode-pane", VerticalScroll)
+        assert bytecode_pane.max_scroll_y > 0
+        await pilot.click("#top-bytecode-pane", offset=(5, 5))
+        await pilot.press("pagedown")
+        await pilot.pause()
+        bytecode_scroll = bytecode_pane.scroll_y
+        assert bytecode_scroll > 0
+
+        await pilot.click("#top-view-source")
+        await pilot.pause()
+        source_pane = app.query_one("#top-source-pane", VerticalScroll)
+        assert source_pane.scroll_y == 0
+        assert source_pane.max_scroll_y > 0
+        await pilot.click("#top-source-pane", offset=(5, 5))
+        await pilot.press("pagedown")
+        await pilot.pause()
+        source_scroll = source_pane.scroll_y
+        assert source_scroll > 0
+
+        await pilot.click("#top-view-bytecode")
+        await pilot.pause()
+        assert bytecode_pane.scroll_y == bytecode_scroll
+
+        await pilot.click("#top-view-source")
+        await pilot.pause()
+        assert source_pane.scroll_y == source_scroll
 
 
 @pytest.mark.asyncio

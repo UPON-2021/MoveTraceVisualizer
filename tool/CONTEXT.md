@@ -146,6 +146,7 @@ Current `Pretty` detail rendering:
   - module lookup comes from `build/*/disassembly/**/*.json`
   - rendered file usually points at `.mvb`
   - function and instruction mapping use the same `binary_member_index` and `pc -> code_map` pattern
+  - `Bytecode` and `Source` now use separate scroll containers, so switching views preserves each view's own scroll position
 
 ## Validation Performed
 

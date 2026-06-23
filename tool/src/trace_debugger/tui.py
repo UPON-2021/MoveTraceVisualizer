@@ -215,15 +215,18 @@ class TraceTUI(App[None]):
     }
 
     #top-events-pane,
-    #top-code-pane {
+    #top-bytecode-pane,
+    #top-source-pane {
         height: 1fr;
     }
 
-    #top-code-pane {
+    #top-bytecode-pane,
+    #top-source-pane {
         border: solid $panel;
     }
 
-    #top-code-content {
+    #top-bytecode-content,
+    #top-source-content {
         width: 100%;
     }
 
@@ -327,8 +330,10 @@ class TraceTUI(App[None]):
                                 id="search",
                             )
                             yield DataTable(id="event-table", zebra_stripes=True, cursor_type="row")
-                        with VerticalScroll(id="top-code-pane"):
-                            yield Static(id="top-code-content")
+                        with VerticalScroll(id="top-bytecode-pane"):
+                            yield Static(id="top-bytecode-content")
+                        with VerticalScroll(id="top-source-pane"):
+                            yield Static(id="top-source-content")
                         yield HorizontalResizeHandle(id="vertical-resize-handle")
                         with VerticalScroll(id="detail-pane"):
                             with Horizontal(id="detail-toolbar"):
@@ -685,9 +690,11 @@ class TraceTUI(App[None]):
 
     def _sync_top_view_mode(self) -> None:
         events_pane = self.query_one("#top-events-pane", Vertical)
-        code_pane = self.query_one("#top-code-pane", VerticalScroll)
+        bytecode_pane = self.query_one("#top-bytecode-pane", VerticalScroll)
+        source_pane = self.query_one("#top-source-pane", VerticalScroll)
         events_pane.display = self.top_view_mode == "events"
-        code_pane.display = self.top_view_mode != "events"
+        bytecode_pane.display = self.top_view_mode == "bytecode"
+        source_pane.display = self.top_view_mode == "source"
 
     def _update_detail_toggle_buttons(self) -> None:
         raw_button = self.query_one("#detail-raw-toggle", Button)
@@ -745,13 +752,15 @@ class TraceTUI(App[None]):
 
     def _set_top_pane_height(self, height: int) -> None:
         top_events = self.query_one("#top-events-pane", Vertical)
-        top_code = self.query_one("#top-code-pane", VerticalScroll)
+        top_bytecode = self.query_one("#top-bytecode-pane", VerticalScroll)
+        top_source = self.query_one("#top-source-pane", VerticalScroll)
         right_pane = self.query_one("#split-right-pane", Vertical)
         page_height = max(right_pane.region.height, 24)
         clamped = clamp(height, 8, max(12, page_height - 12))
         self.top_pane_height = clamped
         top_events.styles.height = clamped
-        top_code.styles.height = clamped
+        top_bytecode.styles.height = clamped
+        top_source.styles.height = clamped
         self.query_one("#detail-pane", VerticalScroll).styles.height = max(8, page_height - clamped - 8)
         self.call_after_refresh(self._refresh_top_pane)
         self.call_after_refresh(self._refresh_detail_view)
@@ -764,12 +773,13 @@ class TraceTUI(App[None]):
     def _refresh_top_pane(self) -> None:
         if self.trace_index is None:
             return
-        try:
-            top_content = self.query_one("#top-code-content", Static)
-        except NoMatches:
-            return
+        bytecode_content = self._query_optional("#top-bytecode-content", Static)
+        source_content = self._query_optional("#top-source-content", Static)
         if self.selected_frame_id is None:
-            top_content.update("No frame selected")
+            if bytecode_content is not None:
+                bytecode_content.update("No frame selected")
+            if source_content is not None:
+                source_content.update("No frame selected")
             return
         if self.top_view_mode == "events":
             return
@@ -781,11 +791,13 @@ class TraceTUI(App[None]):
 
         if self.top_view_mode == "source":
             lines = self._render_source_lines(frame, self.selected_event_index, event)
-            top_content.update("\n".join(lines) if lines else "No source mapping available")
+            if source_content is not None:
+                source_content.update("\n".join(lines) if lines else "No source mapping available")
             return
 
         lines = self._render_bytecode_lines(frame, self.selected_event_index, event)
-        top_content.update("\n".join(lines) if lines else "No bytecode mapping available")
+        if bytecode_content is not None:
+            bytecode_content.update("\n".join(lines) if lines else "No bytecode mapping available")
 
     def _detail_content_width(self) -> int:
         detail = self.query_one("#detail-content", Static)
@@ -795,11 +807,18 @@ class TraceTUI(App[None]):
         return max(36, width - 4)
 
     def _top_code_content_width(self) -> int:
-        content = self.query_one("#top-code-content", Static)
+        content_id = "#top-source-content" if self.top_view_mode == "source" else "#top-bytecode-content"
+        content = self.query_one(content_id, Static)
         width = content.region.width
         if width <= 0:
             width = content.size.width
         return max(36, width - 2)
+
+    def _query_optional(self, selector: str, widget_type):
+        try:
+            return self.query_one(selector, widget_type)
+        except NoMatches:
+            return None
 
     def _render_source_lines(self, frame, event_index: int | None, event: dict | None) -> list[str]:
         snippet = self._resolve_source_snippet(frame, event_index, event)

@@ -50,6 +50,14 @@ class FrameRecord:
             return []
         return self.close_event.get("CloseFrame", {}).get("return_", [])
 
+    @property
+    def binary_member_index(self) -> int | None:
+        if self.open_event is None:
+            return None
+        frame = self.open_event["OpenFrame"]["frame"]
+        value = frame.get("binary_member_index")
+        return value if isinstance(value, int) else None
+
 
 @dataclass(slots=True)
 class TraceIndex:

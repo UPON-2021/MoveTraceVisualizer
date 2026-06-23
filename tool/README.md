@@ -90,6 +90,11 @@ Current TUI workflow:
 - detail pane can switch between:
   - `Raw`: original JSON-oriented detail
   - `Pretty`: formatted frame view showing `frame_path`, `function_name`, and recursive Sui CLI style object boxes for `Input` / `Output`
+- `右下详情栏` now also shows `Source` when matching build debug info is available:
+  - frame selection shows the function source span
+  - instruction selection highlights the mapped source line from `code_map`
+  - effect selection falls back to the nearest prior instruction in the same frame
+  - works for local modules and dependencies when `build/*/debug_info/**/*.json` points to readable source files
 
 The current page names used in the TUI are:
 

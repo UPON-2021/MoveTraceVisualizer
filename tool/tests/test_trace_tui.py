@@ -263,6 +263,95 @@ async def test_tui_pretty_detail_view_shows_formatted_frame_data(tmp_path: Path)
 
 
 @pytest.mark.asyncio
+async def test_tui_pretty_detail_shows_source_snippet(tmp_path: Path) -> None:
+    project_root = tmp_path / "repo"
+    source_dir = project_root / "sources"
+    debug_dir = project_root / "build" / "sample_pkg" / "debug_info"
+    traces_dir = project_root / "traces"
+    source_dir.mkdir(parents=True)
+    debug_dir.mkdir(parents=True)
+    traces_dir.mkdir()
+
+    source_path = source_dir / "sample.move"
+    source_text = """module sample::sample {
+    public fun helper(): u64 {
+        7
+    }
+}
+"""
+    source_path.write_text(source_text, encoding="utf-8")
+    function_start = source_text.index("public fun helper")
+    function_end = source_text.index("    }\n") + len("    }\n")
+    definition_end = function_start + len("public fun helper")
+    pc_start = source_text.index("        7")
+    pc_end = pc_start + len("        7")
+    (debug_dir / "sample.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "from_file_path": str(source_path),
+                "definition_location": {"file_hash": "x", "start": 0, "end": 0},
+                "module_name": ["0x0", "sample"],
+                "struct_map": {},
+                "enum_map": {},
+                "constant_map": {},
+                "function_map": {
+                    "3": {
+                        "location": {"file_hash": "x", "start": function_start, "end": function_end},
+                        "definition_location": {"file_hash": "x", "start": function_start, "end": definition_end},
+                        "type_parameters": [],
+                        "parameters": [],
+                        "returns": [],
+                        "locals": [],
+                        "nops": {},
+                        "labels": {"0": 0},
+                        "code_map": {"0": {"file_hash": "x", "start": pc_start, "end": pc_end}},
+                        "is_native": False,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    trace_path = traces_dir / "sample.json"
+    write_trace(
+        trace_path,
+        [
+            {"version": 3},
+            {
+                "OpenFrame": {
+                    "frame": {
+                        "frame_id": 0,
+                        "function_name": "helper",
+                        "module": {"name": "sample", "address": "0x0"},
+                        "binary_member_index": 3,
+                    },
+                    "gas_left": 100,
+                }
+            },
+            {"Instruction": {"instruction": "LD_U64", "pc": 0}},
+            {"CloseFrame": {"frame_id": 0, "gas_left": 90}},
+        ],
+    )
+
+    app = TraceTUI(trace_path, project_root=project_root)
+    async with app.run_test(size=(140, 50)) as pilot:
+        await pilot.pause()
+        await pilot.double_click("#frame-tree", offset=(3, 0))
+        await pilot.pause()
+        await pilot.click("#detail-pretty-toggle")
+        await pilot.pause()
+
+        detail = app.query_one("#detail-content")
+        rendered = str(detail.visual)
+        assert "Source" in rendered
+        assert str(source_path) in rendered
+        assert "public fun helper" in rendered
+        assert ">   3         7" in rendered
+
+
+@pytest.mark.asyncio
 async def test_tui_can_switch_back_to_raw_detail_view(tmp_path: Path) -> None:
     trace_path = tmp_path / "sample.json"
     write_trace(trace_path, sample_trace_events())

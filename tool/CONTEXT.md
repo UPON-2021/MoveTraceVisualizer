@@ -118,6 +118,13 @@ Current `Pretty` detail rendering:
   - nested struct fields become nested boxes
 - target shape comes from real traces such as:
   - `RuntimeValue -> value -> type == "Struct" -> value.type_ + value.fields`
+- `Source` section uses build debug info:
+  - module lookup comes from `build/*/debug_info/**/*.json`
+  - frame lookup key is `OpenFrame.frame.binary_member_index`
+  - function source span comes from `function_map[member_index].location`
+  - highlighted function signature comes from `definition_location`
+  - instruction highlight comes from `Instruction.pc -> function_map[].code_map[pc]`
+  - non-instruction events fall back to the nearest prior instruction inside the same frame
 
 ## Validation Performed
 

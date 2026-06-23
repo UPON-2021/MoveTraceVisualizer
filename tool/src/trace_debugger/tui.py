@@ -21,6 +21,7 @@ from trace_debugger.model import (
     summarize_event,
 )
 from trace_debugger.paths import resolve_trace_path
+from trace_debugger.source_map import DebugInfoIndex, RenderedSourceSnippet
 
 
 class PaneResizeHandle(Widget):
@@ -180,12 +181,14 @@ class TraceTUI(App[None]):
     event_panel_visible: reactive[bool] = reactive(False)
     detail_view_mode: reactive[str] = reactive("raw")
 
-    def __init__(self, trace_path: Path) -> None:
+    def __init__(self, trace_path: Path, *, project_root: Path | None = None) -> None:
         super().__init__()
         self.trace_path = trace_path
         self.trace_index: TraceIndex | None = None
         self.current_event_rows: list[int] = []
         self.split_left_width = 34
+        self.project_root = project_root.resolve() if project_root is not None else self._guess_project_root(trace_path)
+        self.debug_info = DebugInfoIndex(self.project_root)
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -396,6 +399,9 @@ class TraceTUI(App[None]):
             return
 
         frame = self.trace_index.frames[frame_id]
+        selected_event = None
+        if event_index is not None and 0 <= event_index < len(self.trace_index.events):
+            selected_event = self.trace_index.events[event_index]
         if self.detail_view_mode == "pretty":
             detail.update(self._render_pretty_detail(frame_id=frame_id, event_index=event_index))
             return
@@ -418,12 +424,17 @@ class TraceTUI(App[None]):
             json.dumps(frame.open_event, ensure_ascii=True, indent=2) if frame.open_event else "<none>",
         ]
 
-        if event_index is not None and 0 <= event_index < len(self.trace_index.events):
+        source_lines = self._render_source_lines(frame, event_index, selected_event)
+        if source_lines:
+            lines.extend(["", "source:"])
+            lines.extend(source_lines)
+
+        if selected_event is not None:
             lines.extend(
                 [
                     "",
                     f"selected event #{event_index}:",
-                    json.dumps(self.trace_index.events[event_index], ensure_ascii=True, indent=2),
+                    json.dumps(selected_event, ensure_ascii=True, indent=2),
                 ]
             )
 
@@ -451,6 +462,7 @@ class TraceTUI(App[None]):
             ),
         ]
 
+        event = None
         if event_index is not None and 0 <= event_index < len(self.trace_index.events):
             event = self.trace_index.events[event_index]
             blocks.append(
@@ -460,6 +472,10 @@ class TraceTUI(App[None]):
                     width=content_width,
                 )
             )
+
+        source_lines = self._render_source_lines(frame, event_index, event)
+        if source_lines:
+            blocks.append(self._render_box_block("Source", source_lines, width=content_width))
 
         return "\n\n".join("\n".join(block) for block in blocks)
 
@@ -518,6 +534,48 @@ class TraceTUI(App[None]):
         if width <= 0:
             width = detail.size.width
         return max(36, width - 4)
+
+    def _render_source_lines(self, frame, event_index: int | None, event: dict | None) -> list[str]:
+        snippet = self._resolve_source_snippet(frame, event_index, event)
+        if snippet is None:
+            return []
+
+        lines = [str(snippet.path)]
+        if snippet.highlighted_line is not None:
+            lines.append(f"highlighted_line: {snippet.highlighted_line}")
+        lines.append("")
+        lines.extend(snippet.lines)
+        return lines
+
+    def _resolve_source_snippet(self, frame, event_index: int | None, event: dict | None) -> RenderedSourceSnippet | None:
+        if event is not None:
+            snippet = self.debug_info.snippet_for_event(frame, event)
+            if snippet is not None:
+                return snippet
+        if event_index is not None and self.trace_index is not None:
+            instruction_event = self._previous_instruction_event(frame, event_index)
+            if instruction_event is not None:
+                snippet = self.debug_info.snippet_for_event(frame, instruction_event)
+                if snippet is not None:
+                    return snippet
+        return self.debug_info.snippet_for_frame(frame)
+
+    def _previous_instruction_event(self, frame, event_index: int) -> dict | None:
+        assert self.trace_index is not None
+        for current_index in reversed(frame.event_indices):
+            if current_index > event_index:
+                continue
+            event = self.trace_index.events[current_index]
+            if next(iter(event)) == "Instruction":
+                return event
+        return None
+
+    def _guess_project_root(self, trace_path: Path) -> Path:
+        resolved = trace_path.resolve()
+        for candidate in [resolved.parent, *resolved.parents]:
+            if (candidate / "build").exists():
+                return candidate
+        return Path.cwd().resolve()
 
     def _render_frame_summary_lines(self, frame, width: int) -> list[str]:
         rows = [
@@ -741,6 +799,6 @@ class TraceTUI(App[None]):
 
 def run_tui(trace: str, traces_dir: Path) -> int:
     trace_path = resolve_trace_path(trace, traces_dir)
-    app = TraceTUI(trace_path)
+    app = TraceTUI(trace_path, project_root=traces_dir.resolve().parent)
     app.run()
     return 0

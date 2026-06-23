@@ -66,6 +66,9 @@ class TraceIndex:
     events: list[dict[str, Any]]
     frames: dict[int, FrameRecord]
     root_frame_ids: list[int]
+    ordered_event_indices: list[int]
+    event_frame_ids: dict[int, int]
+    event_positions: dict[int, int]
 
     def ordered_frames(self) -> list[FrameRecord]:
         return sorted(self.frames.values(), key=lambda frame: frame.open_index)
@@ -79,6 +82,9 @@ def build_trace_index(path: Path) -> TraceIndex:
     events: list[dict[str, Any]] = []
     frames: dict[int, FrameRecord] = {}
     root_frame_ids: list[int] = []
+    ordered_event_indices: list[int] = []
+    event_frame_ids: dict[int, int] = {}
+    event_positions: dict[int, int] = {}
     stack: list[int] = []
     version: int | None = None
 
@@ -133,7 +139,11 @@ def build_trace_index(path: Path) -> TraceIndex:
                 continue
 
             if stack:
-                frames[stack[-1]].event_indices.append(event_index)
+                current_frame_id = stack[-1]
+                frames[current_frame_id].event_indices.append(event_index)
+                ordered_event_indices.append(event_index)
+                event_frame_ids[event_index] = current_frame_id
+                event_positions[event_index] = len(ordered_event_indices) - 1
 
     return TraceIndex(
         path=path,
@@ -141,6 +151,9 @@ def build_trace_index(path: Path) -> TraceIndex:
         events=events,
         frames=frames,
         root_frame_ids=root_frame_ids,
+        ordered_event_indices=ordered_event_indices,
+        event_frame_ids=event_frame_ids,
+        event_positions=event_positions,
     )
 
 

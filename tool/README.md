@@ -94,6 +94,12 @@ Current TUI workflow:
 - detail pane can switch between:
   - `Raw`: original JSON-oriented detail
   - `Pretty`: formatted frame view showing `frame_path`, `function_name`, and recursive Sui CLI style object boxes for `Input` / `Output`
+- debug toolbar supports trace navigation in execution order:
+  - `Back`: go to the previous event in the global trace timeline
+  - `Next`: go to the next event in the global trace timeline
+  - `Step Into`: advance to the next visible trace event
+  - `Step Over`: jump to the next visible event in the current frame
+  - `Step Out`: jump to the parent frame's next visible event after the current frame returns
 
 Code views:
 
@@ -122,6 +128,12 @@ Mouse and keyboard:
 
 - click a frame in the tree to switch stack frame
 - click an event row to inspect it
+- debug keys:
+  - `[` back
+  - `]` next
+  - `i` step into
+  - `o` step over
+  - `u` step out
 - `f` focuses search
 - `Esc` clears search
 - `q` quits

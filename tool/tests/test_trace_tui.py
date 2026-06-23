@@ -581,8 +581,8 @@ async def test_tui_vertical_resize_handle_resizes_top_and_bottom_panes(tmp_path:
         before_detail_height = int(detail_pane.styles.height.value)
 
         await pilot.mouse_down("#vertical-resize-handle", offset=(5, 0))
-        await pilot.hover("#vertical-resize-handle", offset=(5, 4))
-        await pilot.mouse_up("#vertical-resize-handle", offset=(5, 4))
+        await pilot.hover("#vertical-resize-handle", offset=(5, 2))
+        await pilot.mouse_up("#vertical-resize-handle", offset=(5, 2))
         await pilot.pause()
 
         after_top = app.top_pane_height
@@ -592,3 +592,143 @@ async def test_tui_vertical_resize_handle_resizes_top_and_bottom_panes(tmp_path:
         assert after_detail_height != before_detail_height
         assert top_events.styles.height is not None
         assert int(top_events.styles.height.value) == app.top_pane_height
+
+
+@pytest.mark.asyncio
+async def test_tui_debug_next_and_back_follow_global_event_order(tmp_path: Path) -> None:
+    trace_path = tmp_path / "sample.json"
+    write_trace(trace_path, sample_trace_events())
+
+    app = TraceTUI(trace_path)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await pilot.pause()
+        await pilot.double_click("#frame-tree", offset=(3, 1))
+        await pilot.pause()
+
+        assert app.selected_frame_id == 1
+        assert app.selected_event_index == 5
+
+        await pilot.click("#debug-next")
+        await pilot.pause()
+
+        assert app.selected_frame_id == 1
+        assert app.selected_event_index == 6
+
+        await pilot.click("#debug-back")
+        await pilot.pause()
+
+        assert app.selected_frame_id == 1
+        assert app.selected_event_index == 5
+
+
+@pytest.mark.asyncio
+async def test_tui_debug_step_out_moves_to_parent_frame(tmp_path: Path) -> None:
+    trace_path = tmp_path / "sample.json"
+    write_trace(trace_path, sample_trace_events())
+
+    app = TraceTUI(trace_path)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await pilot.pause()
+        await pilot.double_click("#frame-tree", offset=(3, 1))
+        await pilot.pause()
+
+        assert app.selected_frame_id == 1
+        assert app.selected_event_index == 5
+
+        await pilot.click("#debug-step-out")
+        await pilot.pause()
+
+        assert app.selected_frame_id == 0
+        assert app.selected_event_index == 8
+
+
+@pytest.mark.asyncio
+async def test_tui_debug_step_over_stays_in_same_frame(tmp_path: Path) -> None:
+    trace_path = tmp_path / "sample.json"
+    write_trace(trace_path, sample_trace_events())
+
+    app = TraceTUI(trace_path)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await pilot.pause()
+        await pilot.double_click("#frame-tree", offset=(3, 0))
+        await pilot.pause()
+
+        assert app.selected_frame_id == 0
+        assert app.selected_event_index == 2
+
+        await pilot.click("#debug-step-over")
+        await pilot.pause()
+
+        assert app.selected_frame_id == 0
+        assert app.selected_event_index == 3
+
+
+@pytest.mark.asyncio
+async def test_tui_debug_step_over_inside_child_frame_uses_same_frame_event(tmp_path: Path) -> None:
+    trace_path = tmp_path / "sample.json"
+    write_trace(trace_path, sample_trace_events())
+
+    app = TraceTUI(trace_path)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await pilot.pause()
+        await pilot.double_click("#frame-tree", offset=(3, 1))
+        await pilot.pause()
+
+        assert app.selected_frame_id == 1
+        assert app.selected_event_index == 5
+
+        await pilot.click("#debug-step-over")
+        await pilot.pause()
+
+        assert app.selected_frame_id == 1
+        assert app.selected_event_index == 6
+
+
+@pytest.mark.asyncio
+async def test_tui_debug_step_into_advances_visible_timeline(tmp_path: Path) -> None:
+    trace_path = tmp_path / "sample.json"
+    write_trace(trace_path, sample_trace_events())
+
+    app = TraceTUI(trace_path)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await pilot.pause()
+        await pilot.double_click("#frame-tree", offset=(3, 0))
+        await pilot.pause()
+
+        assert app.selected_frame_id == 0
+        assert app.selected_event_index == 2
+
+        await pilot.click("#debug-step-into")
+        await pilot.pause()
+
+        assert app.selected_frame_id == 0
+        assert app.selected_event_index == 3
+
+
+@pytest.mark.asyncio
+async def test_tui_debug_shortcuts_work_from_selected_event(tmp_path: Path) -> None:
+    trace_path = tmp_path / "sample.json"
+    write_trace(trace_path, sample_trace_events())
+
+    app = TraceTUI(trace_path)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await pilot.pause()
+        await pilot.double_click("#frame-tree", offset=(3, 1))
+        await pilot.pause()
+
+        table = app.query_one("#event-table")
+        table.move_cursor(row=1, column=0)
+        await pilot.press("enter")
+        await pilot.pause()
+
+        assert app.selected_event_index == 6
+
+        await pilot.press("u")
+        await pilot.pause()
+        assert app.selected_frame_id == 0
+        assert app.selected_event_index == 8
+
+        await pilot.press("[")
+        await pilot.pause()
+        assert app.selected_frame_id == 1
+        assert app.selected_event_index == 6

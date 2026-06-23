@@ -112,6 +112,18 @@ Current navigation / layout behavior:
 - `右下详情栏` supports:
   - `Raw`
   - `Pretty`
+- 调试导航工具条已经实现：
+  - `Back`: 全局时间线回退到上一个事件
+  - `Next`: 全局时间线前进到下一个事件
+  - `Step Into`: 前进到下一条可见 trace 事件
+  - `Step Over`: 跳到当前 frame 的下一条可见事件
+  - `Step Out`: 跳回父 frame 在当前调用返回后的下一条可见事件
+- 快捷键：
+  - `[` back
+  - `]` next
+  - `i` step into
+  - `o` step over
+  - `u` step out
 
 Current `Pretty` detail rendering:
 
@@ -165,6 +177,10 @@ TUI-specific test coverage:
 - selecting a child frame updates the event table
 - event selection updates the detail pane
 - mouse click on the event table updates selection
+- debug toolbar follows global trace order and frame boundaries
+- step over stays inside the current frame when possible
+- step out returns to the parent frame
+- keyboard shortcuts drive the same debug navigation actions
 
 ## Fixes Applied During Validation
 

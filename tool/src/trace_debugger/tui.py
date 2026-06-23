@@ -6,6 +6,7 @@ from pathlib import Path
 
 from textual import events
 from textual.app import App, ComposeResult
+from textual.css.query import NoMatches
 from textual.geometry import clamp
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.reactive import reactive
@@ -192,6 +193,20 @@ class TraceTUI(App[None]):
         margin: 0 0 1 0;
     }
 
+    #debug-toolbar {
+        height: 3;
+        margin: 0 0 1 0;
+    }
+
+    #debug-back,
+    #debug-step-into,
+    #debug-step-over,
+    #debug-step-out,
+    #debug-next {
+        width: 12;
+        margin: 0 1 0 0;
+    }
+
     #top-view-events,
     #top-view-bytecode,
     #top-view-source {
@@ -256,6 +271,11 @@ class TraceTUI(App[None]):
         ("q", "quit", "Quit"),
         ("f", "focus_search", "Focus Search"),
         ("escape", "clear_search", "Clear Search"),
+        ("[", "debug_back", "Debug Back"),
+        ("]", "debug_next", "Debug Next"),
+        ("i", "debug_step_into", "Step Into"),
+        ("o", "debug_step_over", "Step Over"),
+        ("u", "debug_step_out", "Step Out"),
     ]
 
     selected_frame_id: reactive[int | None] = reactive(None)
@@ -271,6 +291,8 @@ class TraceTUI(App[None]):
         self.current_event_rows: list[int] = []
         self.split_left_width = 34
         self.top_pane_height = 18
+        self.debug_cursor = 0
+        self._synchronizing_table = False
         self.project_root = project_root.resolve() if project_root is not None else self._guess_project_root(trace_path)
         self.debug_info = DebugInfoIndex(self.project_root, artifact_dir="debug_info")
         self.bytecode_info = DebugInfoIndex(self.project_root, artifact_dir="disassembly")
@@ -289,6 +311,12 @@ class TraceTUI(App[None]):
                     yield PaneResizeHandle(id="split-resize-handle")
                     with Vertical(id="split-right-pane"):
                         yield Button("Hide Events", id="close-events", compact=True)
+                        with Horizontal(id="debug-toolbar"):
+                            yield Button("Back", id="debug-back", compact=True)
+                            yield Button("Step Into", id="debug-step-into", compact=True)
+                            yield Button("Step Over", id="debug-step-over", compact=True)
+                            yield Button("Step Out", id="debug-step-out", compact=True)
+                            yield Button("Next", id="debug-next", compact=True)
                         with Horizontal(id="top-pane-toolbar"):
                             yield Button("Events", id="top-view-events", compact=True)
                             yield Button("Bytecode", id="top-view-bytecode", compact=True)
@@ -323,6 +351,7 @@ class TraceTUI(App[None]):
         self._sync_top_view_mode()
         self._update_top_view_buttons()
         self._update_detail_toggle_buttons()
+        self._update_debug_buttons()
 
         if self.trace_index.root_frame_ids:
             self.select_frame(self.trace_index.root_frame_ids[0], populate_events=False)
@@ -338,6 +367,21 @@ class TraceTUI(App[None]):
         search.value = ""
         if self.selected_frame_id is not None:
             self._populate_event_table(self.selected_frame_id, "")
+
+    def action_debug_back(self) -> None:
+        self._move_debug_cursor(-1)
+
+    def action_debug_next(self) -> None:
+        self._move_debug_cursor(1)
+
+    def action_debug_step_into(self) -> None:
+        self._step_into()
+
+    def action_debug_step_over(self) -> None:
+        self._step_over()
+
+    def action_debug_step_out(self) -> None:
+        self._step_out()
 
     def on_tree_node_selected(self, event: Tree.NodeSelected[int]) -> None:
         if event.node.data is not None:
@@ -371,9 +415,13 @@ class TraceTUI(App[None]):
         return node
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
-        self._select_event_row(event.cursor_row)
+        if self._synchronizing_table:
+            return
+        self._select_event_row(event.cursor_row, move_cursor=False)
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        if self._synchronizing_table:
+            return
         self._select_event_row(event.cursor_row, move_cursor=False)
 
     def on_input_changed(self, event: Input.Changed) -> None:
@@ -400,6 +448,16 @@ class TraceTUI(App[None]):
             self._update_top_view_buttons()
             self._sync_top_view_mode()
             self._refresh_top_pane()
+        elif event.button.id == "debug-back":
+            self.action_debug_back()
+        elif event.button.id == "debug-step-into":
+            self.action_debug_step_into()
+        elif event.button.id == "debug-step-over":
+            self.action_debug_step_over()
+        elif event.button.id == "debug-step-out":
+            self.action_debug_step_out()
+        elif event.button.id == "debug-next":
+            self.action_debug_next()
         elif event.button.id == "detail-raw-toggle":
             self.detail_view_mode = "raw"
             self._update_detail_toggle_buttons()
@@ -433,19 +491,24 @@ class TraceTUI(App[None]):
         self._refresh_top_pane()
         self._refresh_detail_view()
 
-    def select_frame(self, frame_id: int, *, populate_events: bool) -> None:
+    def select_frame(self, frame_id: int, *, populate_events: bool, preferred_event_index: int | None = None) -> None:
         self.selected_frame_id = frame_id
-        self._refresh_top_pane()
-        self._show_frame_detail(frame_id)
         if populate_events:
             search_value = self.query_one("#search", Input).value
-            self._populate_event_table(frame_id, search_value)
+            self._populate_event_table(frame_id, search_value, preferred_event_index=preferred_event_index)
+            return
+        if preferred_event_index is not None:
+            self._set_selected_event(preferred_event_index)
+            return
+        self._refresh_top_pane()
+        self._show_frame_detail(frame_id)
 
     def open_event_panel(self, frame_id: int) -> None:
         self.event_panel_visible = True
         self._sync_view_mode()
         self.call_after_refresh(lambda: self._set_top_pane_height(self.top_pane_height))
-        self.select_frame(frame_id, populate_events=True)
+        preferred_event_index = self._first_frame_event(frame_id)
+        self.select_frame(frame_id, populate_events=True, preferred_event_index=preferred_event_index)
         if self.top_view_mode == "events":
             self.query_one("#event-table", DataTable).focus()
 
@@ -476,7 +539,7 @@ class TraceTUI(App[None]):
         for child_id in frame.child_ids:
             self._add_frame_node(node, child_id)
 
-    def _populate_event_table(self, frame_id: int, search_value: str) -> None:
+    def _populate_event_table(self, frame_id: int, search_value: str, *, preferred_event_index: int | None = None) -> None:
         assert self.trace_index is not None
         table = self.query_one("#event-table", DataTable)
         table.clear(columns=False)
@@ -497,8 +560,12 @@ class TraceTUI(App[None]):
             )
 
         if self.current_event_rows:
-            table.move_cursor(row=0, column=0)
-            self._select_event_row(0, move_cursor=False)
+            target_event_index = self._resolve_frame_event_selection(frame_id, preferred_event_index)
+            if target_event_index is None or target_event_index not in self.current_event_rows:
+                target_event_index = self.current_event_rows[0]
+            row_index = self.current_event_rows.index(target_event_index)
+            self._move_table_cursor(row_index)
+            self._set_selected_event(target_event_index, sync_table=False)
         else:
             self.selected_event_index = None
             self._render_detail_text(frame_id=frame_id, event_index=None)
@@ -507,18 +574,19 @@ class TraceTUI(App[None]):
         if row_index < 0 or row_index >= len(self.current_event_rows):
             return
         event_index = self.current_event_rows[row_index]
-        self.selected_event_index = event_index
+        self._set_selected_event(event_index, sync_table=move_cursor)
         if move_cursor:
-            table = self.query_one("#event-table", DataTable)
-            table.move_cursor(row=row_index, column=0)
-        self._render_detail_text(frame_id=self.selected_frame_id, event_index=event_index)
+            self._move_table_cursor(row_index)
 
     def _show_frame_detail(self, frame_id: int) -> None:
         self._render_detail_text(frame_id=frame_id, event_index=self.selected_event_index)
 
     def _render_detail_text(self, *, frame_id: int | None, event_index: int | None) -> None:
         assert self.trace_index is not None
-        detail = self.query_one("#detail-content", Static)
+        try:
+            detail = self.query_one("#detail-content", Static)
+        except NoMatches:
+            return
         if frame_id is None:
             detail.update("No frame selected")
             return
@@ -635,6 +703,19 @@ class TraceTUI(App[None]):
         bytecode_button.variant = "primary" if self.top_view_mode == "bytecode" else "default"
         source_button.variant = "primary" if self.top_view_mode == "source" else "default"
 
+    def _update_debug_buttons(self) -> None:
+        back = self.query_one("#debug-back", Button)
+        step_into = self.query_one("#debug-step-into", Button)
+        step_over = self.query_one("#debug-step-over", Button)
+        step_out = self.query_one("#debug-step-out", Button)
+        next_button = self.query_one("#debug-next", Button)
+        states = self._debug_targets()
+        back.disabled = states["back"] is None
+        step_into.disabled = states["step_into"] is None
+        step_over.disabled = states["step_over"] is None
+        step_out.disabled = states["step_out"] is None
+        next_button.disabled = states["next"] is None
+
     def _apply_split_width(self, screen_x: float) -> None:
         left_pane = self.query_one("#split-left-pane", Vertical)
         split_page = self.query_one("#split-page", Horizontal)
@@ -683,7 +764,10 @@ class TraceTUI(App[None]):
     def _refresh_top_pane(self) -> None:
         if self.trace_index is None:
             return
-        top_content = self.query_one("#top-code-content", Static)
+        try:
+            top_content = self.query_one("#top-code-content", Static)
+        except NoMatches:
+            return
         if self.selected_frame_id is None:
             top_content.update("No frame selected")
             return
@@ -778,6 +862,141 @@ class TraceTUI(App[None]):
             if next(iter(event)) == "Instruction":
                 return event
         return None
+
+    def _move_debug_cursor(self, offset: int) -> None:
+        assert self.trace_index is not None
+        if not self.event_panel_visible or not self.trace_index.ordered_event_indices:
+            return
+        target = self.debug_cursor + offset
+        if target < 0 or target >= len(self.trace_index.ordered_event_indices):
+            return
+        self._activate_global_event_index(target)
+
+    def _step_into(self) -> None:
+        target = self._debug_targets()["step_into"]
+        if target is not None:
+            self._activate_global_event_index(target)
+
+    def _step_over(self) -> None:
+        target = self._debug_targets()["step_over"]
+        if target is not None:
+            self._activate_global_event_index(target)
+
+    def _step_out(self) -> None:
+        target = self._debug_targets()["step_out"]
+        if target is not None:
+            self._activate_global_event_index(target)
+
+    def _activate_global_event_index(self, cursor: int) -> None:
+        assert self.trace_index is not None
+        if cursor < 0 or cursor >= len(self.trace_index.ordered_event_indices):
+            return
+        self.debug_cursor = cursor
+        event_index = self.trace_index.ordered_event_indices[cursor]
+        frame_id = self.trace_index.event_frame_ids[event_index]
+        self.select_frame(frame_id, populate_events=True, preferred_event_index=event_index)
+        self._update_debug_buttons()
+        if self.top_view_mode == "events":
+            self.query_one("#event-table", DataTable).focus()
+
+    def _set_selected_event(self, event_index: int | None, *, sync_table: bool = True) -> None:
+        if self.trace_index is not None and event_index is not None:
+            self.debug_cursor = self.trace_index.event_positions.get(event_index, self.debug_cursor)
+        self.selected_event_index = event_index
+        if sync_table:
+            self._sync_table_selection(event_index)
+        if self.selected_frame_id is not None:
+            self._render_detail_text(frame_id=self.selected_frame_id, event_index=event_index)
+        self._refresh_top_pane()
+        self._update_debug_buttons()
+
+    def _sync_table_selection(self, event_index: int | None) -> None:
+        if event_index is None or not self.event_panel_visible:
+            return
+        if event_index not in self.current_event_rows:
+            return
+        row_index = self.current_event_rows.index(event_index)
+        self._move_table_cursor(row_index)
+
+    def _move_table_cursor(self, row_index: int) -> None:
+        try:
+            table = self.query_one("#event-table", DataTable)
+        except NoMatches:
+            return
+        self._synchronizing_table = True
+        table.move_cursor(row=row_index, column=0)
+        self.call_after_refresh(self._release_table_sync)
+
+    def _release_table_sync(self) -> None:
+        self._synchronizing_table = False
+
+    def _debug_targets(self) -> dict[str, int | None]:
+        assert self.trace_index is not None
+        ordered = self.trace_index.ordered_event_indices
+        if not self.event_panel_visible or not ordered:
+            return {"back": None, "step_into": None, "step_over": None, "step_out": None, "next": None}
+        cursor = max(0, min(self.debug_cursor, len(ordered) - 1))
+        event_index = ordered[cursor]
+        frame_id = self.trace_index.event_frame_ids[event_index]
+        frame = self.trace_index.frames[frame_id]
+        event = self.trace_index.events[event_index]
+        current_position = frame.event_indices.index(event_index)
+
+        return {
+            "back": cursor - 1 if cursor > 0 else None,
+            "next": cursor + 1 if cursor + 1 < len(ordered) else None,
+            "step_into": self._find_step_into_target(cursor, event),
+            "step_over": self._find_step_over_target(cursor, frame, current_position),
+            "step_out": self._find_step_out_target(cursor, frame),
+        }
+
+    def _find_step_into_target(self, cursor: int, event: dict) -> int | None:
+        assert self.trace_index is not None
+        ordered = self.trace_index.ordered_event_indices
+        if next(iter(event)) != "Instruction":
+            return cursor + 1 if cursor + 1 < len(ordered) else None
+        next_cursor = cursor + 1
+        if next_cursor >= len(ordered):
+            return None
+        current_frame_id = self.trace_index.event_frame_ids[ordered[cursor]]
+        next_event_index = ordered[next_cursor]
+        next_frame_id = self.trace_index.event_frame_ids[next_event_index]
+        if next_frame_id != current_frame_id:
+            return next_cursor
+        return next_cursor
+
+    def _find_step_over_target(self, cursor: int, frame, current_position: int) -> int | None:
+        assert self.trace_index is not None
+        if current_position + 1 >= len(frame.event_indices):
+            return self._find_step_out_target(cursor, frame)
+        next_event_index = frame.event_indices[current_position + 1]
+        return self.trace_index.event_positions.get(next_event_index)
+
+    def _find_step_out_target(self, cursor: int, frame) -> int | None:
+        assert self.trace_index is not None
+        ordered = self.trace_index.ordered_event_indices
+        parent_id = frame.parent_id
+        if parent_id is None:
+            return cursor + 1 if cursor + 1 < len(ordered) else None
+        for next_cursor in range(cursor + 1, len(ordered)):
+            event_index = ordered[next_cursor]
+            if self.trace_index.event_frame_ids[event_index] == parent_id:
+                return next_cursor
+        return None
+
+    def _first_frame_event(self, frame_id: int) -> int | None:
+        assert self.trace_index is not None
+        frame = self.trace_index.frames[frame_id]
+        return frame.event_indices[0] if frame.event_indices else None
+
+    def _resolve_frame_event_selection(self, frame_id: int, preferred_event_index: int | None) -> int | None:
+        candidates = [preferred_event_index, self.selected_event_index]
+        for candidate in candidates:
+            if candidate is None:
+                continue
+            if candidate in self.current_event_rows:
+                return candidate
+        return self._first_frame_event(frame_id)
 
     def _guess_project_root(self, trace_path: Path) -> Path:
         resolved = trace_path.resolve()

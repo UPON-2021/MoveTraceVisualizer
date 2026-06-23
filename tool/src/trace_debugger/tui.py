@@ -77,6 +77,59 @@ class ResizeDragEnded(events.Message):
         self.screen_x = screen_x
 
 
+class HorizontalResizeHandle(Widget):
+    DEFAULT_CSS = """
+    HorizontalResizeHandle {
+        height: 1;
+        min-height: 1;
+        background: $surface;
+    }
+
+    HorizontalResizeHandle.-dragging {
+        background: $accent;
+    }
+    """
+
+    def on_mouse_down(self, event: events.MouseDown) -> None:
+        self.capture_mouse()
+        self.add_class("-dragging")
+        self.post_message(VerticalResizeDragStarted(self, event.screen_y or 0))
+        event.stop()
+
+    def on_mouse_move(self, event: events.MouseMove) -> None:
+        if self.has_class("-dragging"):
+            self.post_message(VerticalResizeDragged(self, event.screen_y or 0))
+            event.stop()
+
+    def on_mouse_up(self, event: events.MouseUp) -> None:
+        if self.has_class("-dragging"):
+            self.release_mouse()
+            self.remove_class("-dragging")
+            self.post_message(VerticalResizeDragEnded(self, event.screen_y or 0))
+            event.stop()
+
+
+class VerticalResizeDragStarted(events.Message):
+    def __init__(self, sender: Widget, screen_y: float) -> None:
+        super().__init__()
+        self.sender = sender
+        self.screen_y = screen_y
+
+
+class VerticalResizeDragged(events.Message):
+    def __init__(self, sender: Widget, screen_y: float) -> None:
+        super().__init__()
+        self.sender = sender
+        self.screen_y = screen_y
+
+
+class VerticalResizeDragEnded(events.Message):
+    def __init__(self, sender: Widget, screen_y: float) -> None:
+        super().__init__()
+        self.sender = sender
+        self.screen_y = screen_y
+
+
 class TraceTUI(App[None]):
     CSS = """
     Screen {
@@ -159,6 +212,10 @@ class TraceTUI(App[None]):
         width: 100%;
     }
 
+    #vertical-resize-handle {
+        width: 1fr;
+    }
+
     #detail-pane {
         height: 16;
         border: solid $panel;
@@ -213,6 +270,7 @@ class TraceTUI(App[None]):
         self.trace_index: TraceIndex | None = None
         self.current_event_rows: list[int] = []
         self.split_left_width = 34
+        self.top_pane_height = 18
         self.project_root = project_root.resolve() if project_root is not None else self._guess_project_root(trace_path)
         self.debug_info = DebugInfoIndex(self.project_root, artifact_dir="debug_info")
         self.bytecode_info = DebugInfoIndex(self.project_root, artifact_dir="disassembly")
@@ -243,6 +301,7 @@ class TraceTUI(App[None]):
                             yield DataTable(id="event-table", zebra_stripes=True, cursor_type="row")
                         with VerticalScroll(id="top-code-pane"):
                             yield Static(id="top-code-content")
+                        yield HorizontalResizeHandle(id="vertical-resize-handle")
                         with VerticalScroll(id="detail-pane"):
                             with Horizontal(id="detail-toolbar"):
                                 yield Button("Raw", id="detail-raw-toggle", compact=True)
@@ -359,7 +418,18 @@ class TraceTUI(App[None]):
     def on_resize_drag_ended(self, event: ResizeDragEnded) -> None:
         self._apply_split_width(event.screen_x)
 
+    def on_vertical_resize_drag_started(self, event: VerticalResizeDragStarted) -> None:
+        self._apply_split_height(event.screen_y)
+
+    def on_vertical_resize_dragged(self, event: VerticalResizeDragged) -> None:
+        self._apply_split_height(event.screen_y)
+
+    def on_vertical_resize_drag_ended(self, event: VerticalResizeDragEnded) -> None:
+        self._apply_split_height(event.screen_y)
+
     def on_resize(self, event: events.Resize) -> None:
+        if self.event_panel_visible:
+            self._set_top_pane_height(self.top_pane_height)
         self._refresh_top_pane()
         self._refresh_detail_view()
 
@@ -374,6 +444,7 @@ class TraceTUI(App[None]):
     def open_event_panel(self, frame_id: int) -> None:
         self.event_panel_visible = True
         self._sync_view_mode()
+        self.call_after_refresh(lambda: self._set_top_pane_height(self.top_pane_height))
         self.select_frame(frame_id, populate_events=True)
         if self.top_view_mode == "events":
             self.query_one("#event-table", DataTable).focus()
@@ -580,6 +651,27 @@ class TraceTUI(App[None]):
         clamped = clamp(width, 28, max(40, page_width - 36))
         self.split_left_width = clamped
         left_pane.styles.width = clamped
+        self.call_after_refresh(self._refresh_top_pane)
+        self.call_after_refresh(self._refresh_detail_view)
+
+    def _apply_split_height(self, screen_y: float) -> None:
+        right_pane = self.query_one("#split-right-pane", Vertical)
+        page_region = right_pane.region
+        if page_region.height <= 0:
+            return
+        target_height = int(screen_y - page_region.y - 4)
+        self._set_top_pane_height(target_height)
+
+    def _set_top_pane_height(self, height: int) -> None:
+        top_events = self.query_one("#top-events-pane", Vertical)
+        top_code = self.query_one("#top-code-pane", VerticalScroll)
+        right_pane = self.query_one("#split-right-pane", Vertical)
+        page_height = max(right_pane.region.height, 24)
+        clamped = clamp(height, 8, max(12, page_height - 12))
+        self.top_pane_height = clamped
+        top_events.styles.height = clamped
+        top_code.styles.height = clamped
+        self.query_one("#detail-pane", VerticalScroll).styles.height = max(8, page_height - clamped - 8)
         self.call_after_refresh(self._refresh_top_pane)
         self.call_after_refresh(self._refresh_detail_view)
 

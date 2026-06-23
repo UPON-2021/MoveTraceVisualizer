@@ -562,3 +562,33 @@ async def test_tui_pretty_detail_width_tracks_detail_pane_width(tmp_path: Path) 
 
         assert after_width != before_width
         assert len(after_rendered) != len(before_rendered)
+
+
+@pytest.mark.asyncio
+async def test_tui_vertical_resize_handle_resizes_top_and_bottom_panes(tmp_path: Path) -> None:
+    trace_path = tmp_path / "sample.json"
+    write_trace(trace_path, sample_trace_events())
+
+    app = TraceTUI(trace_path)
+    async with app.run_test(size=(160, 50)) as pilot:
+        await pilot.pause()
+        await pilot.double_click("#frame-tree", offset=(3, 1))
+        await pilot.pause()
+
+        top_events = app.query_one("#top-events-pane", Vertical)
+        detail_pane = app.query_one("#detail-pane", VerticalScroll)
+        before_top = app.top_pane_height
+        before_detail_height = int(detail_pane.styles.height.value)
+
+        await pilot.mouse_down("#vertical-resize-handle", offset=(5, 0))
+        await pilot.hover("#vertical-resize-handle", offset=(5, 4))
+        await pilot.mouse_up("#vertical-resize-handle", offset=(5, 4))
+        await pilot.pause()
+
+        after_top = app.top_pane_height
+        after_detail_height = int(detail_pane.styles.height.value)
+
+        assert after_top != before_top
+        assert after_detail_height != before_detail_height
+        assert top_events.styles.height is not None
+        assert int(top_events.styles.height.value) == app.top_pane_height

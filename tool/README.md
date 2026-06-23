@@ -115,7 +115,8 @@ Tree-first mode:
 - default page shows only `左栏栈帧树`
 - double-clicking a stack frame opens the split page
 - `Hide Events` collapses the split page back to tree-first mode
-- the divider between `左栏栈帧树` and `右上事件表 + 右下详情栏` can be resized with the mouse
+- the divider between `左栏栈帧树` and the right side can be resized with the mouse
+- the divider between `右上代码区` and `右下详情栏` can also be resized with the mouse
 
 Mouse and keyboard:
 

@@ -104,6 +104,7 @@ Current navigation / layout behavior:
 - double-click a frame to open the split page with `右上代码区` and `右下详情栏`
 - `Hide Events` collapses the split page
 - the divider between the frame tree and event/detail side is mouse-draggable
+- the divider between `右上代码区` and `右下详情栏` is also mouse-draggable
 - `右上代码区` supports:
   - `Events`
   - `Bytecode`
